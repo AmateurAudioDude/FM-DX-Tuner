@@ -27,40 +27,82 @@
 class TEF668X : public TunerDriver
 {
 public:
-    void setup() override;
-    bool start() override;
-    void shutdown() override;
-    void hello() override;
-    void loop() override;
+    void setup();
+    bool start();
+    void shutdown();
+    void hello();
+    void loop();
 
-    void resetQuality() override;
-    void resetRds() override;
+    void resetQuality();
+    void resetRds();
 
-    bool setMode(Mode value) override;
-    bool setFrequency(uint32_t value, TuneFlags flags) override;
-    bool setBandwidth(uint32_t value) override;
-    bool setDeemphasis(uint32_t value) override;
-    bool setAgc(uint32_t value) override;
-    bool setAlignment(uint32_t value) override;
-    bool setVolume(uint8_t value) override;
-    bool setOutputMode(OutputMode value) override;
-    bool setCustom(const char *name, const char *value) override;
+    bool setMode(Mode value);
+    bool setFrequency(uint32_t value, TuneFlags flags);
+    bool setBandwidth(uint32_t value);
+    bool setDeemphasis(uint32_t value);
+    bool setAgc(uint32_t value);
+    bool setAlignment(uint32_t value);
+    bool setVolume(uint8_t value);
+    bool setOutputMode(OutputMode value);
+    bool setCustom(const char *name, const char *value);
+    bool setDemod(Demod value);
+    bool setFine(int16_t value);
+    void setCrystal(int16_t value);
+    bool setRdsRaw(bool value);
+    bool getRdsRaw(uint32_t &bits, bool &lost);
+    bool setMpx(bool value);
+    bool setMpxSlow(uint8_t step);
+    bool getMpx(uint16_t *status);
+    void getMpxSamples(uint8_t index, uint16_t *samples);
+    bool getTone(uint16_t *tone);
 
-    bool getQuality() override;
-    int16_t getQualityRssi(QualityMode mode) override;
-    int16_t getQualityCci(QualityMode mode) override;
-    int16_t getQualityAci(QualityMode mode) override;
-    int16_t getQualityModulation(QualityMode mode) override;
-    int16_t getQualityOffset(QualityMode mode) override;
-    int16_t getQualityBandwidth(QualityMode mode) override;
-    bool getQualityStereo(QualityMode mode) override;
-    bool getSquelch() override;
-
-    const char* getName() override;
+    bool getQuality();
+    int16_t getQualityRssi(QualityMode mode);
+    int16_t getQualityCci(QualityMode mode);
+    int16_t getQualityAci(QualityMode mode);
+    int16_t getQualityModulation(QualityMode mode);
+    int16_t getQualityOffset(QualityMode mode);
+    int16_t getQualityBandwidth(QualityMode mode);
+    bool getQualityStereo(QualityMode mode);
+    bool getSquelch();
+    int16_t getQualityNoise(QualityMode mode);
+    int16_t getQualityCoChannel(QualityMode mode);
 
 private:
+    /* The chip holds one of these patches at a time,
+       another one needs a restart of the chip */
+    enum Variant : uint8_t
+    {
+        VARIANT_FM = 0, /* Broadcast FM and AM */
+        VARIANT_HF = 1, /* AM, SAM, SSB, CW and narrow FM up to 32 MHz */
+        VARIANT_VHF = 2 /* The same from 108 MHz */
+    };
+
+    /* What has its own bandwidth in AM mode */
+    enum Kind : uint8_t
+    {
+        KIND_AM = 0, /* And SAM */
+        KIND_SSB = 1,
+        KIND_NFM = 2,
+        KIND_CW = 3
+    };
+
     void setFrequencyFM(uint32_t value, TuneFlags flags);
     void setFrequencyAM(uint32_t value, TuneFlags flags);
+    bool isFrequencyAM(uint32_t value);
+    void tuneAM(TuneFlags flags, bool fineOnly = false);
+    void followCarrier();
+
+    bool boot();
+    bool setVariant(Variant value);
+    void writeDemod();
+    void writeSettings();
+    void writeSettingsAM();
+    void writeBandwidthAM(uint8_t width);
+    void writeBandwidthFM();
+    void writeAgc(Mode value);
+    void writeEqualizer();
+    uint8_t getKind();
 
     State readState();
     void readVersion();
@@ -68,19 +110,70 @@ private:
     void readRds();
     bool readStereo();
     void patch();
+    void patchV205();
+    void unlock(uint16_t codeHigh, uint16_t codeLow);
+    void unlockMemory();
+    void resetMpxPeak();
+    bool readPeaks(uint8_t user, uint16_t *data);
 
     I2cTef668x i2c{LITHIO_I2C};
-    char tuner[16];
     uint16_t version = 0;
+    bool unlocked = false; /* The memory of the chip */
     bool fmsi = false;
+    bool rdsRaw = false;
+    bool rdsRawLost = false;
+    unsigned long rdsRawStart = 0;
+    bool mpx = false;
+    uint16_t mpxTime = 0;
     uint8_t qualityDelay;
+
+    /* FM peaks for getQualityModulation() and getMpx() */
+    int16_t highest[2] = {0, 0};
+    int16_t lowest[2] = {0, 0};
+
+    Variant variant = VARIANT_FM;
+    int32_t tunedAM = 0; /* Hz */
+    int16_t crystal = 0; /* 0.1 ppm */
+
+    /* The turn of the sound for SSB, CW and SAM, and
+       what SAM adds to stay on the carrier */
+    int16_t shift = 0;
+    int16_t trim = 0;
+    uint8_t toneCount = 0;
+
+    /* The width in both AM filters that can be changed
+       [0.1 kHz], and the one that was used last */
+    uint8_t filters[2] = {30, 40};
+    uint8_t filter = 1;
+
+    /* The chip misses settings right after the first tuning, in ms */
+    static constexpr uint8_t settleTime = 32;
+
+    /* Settings that the chip loses with a restart */
+    static constexpr uint8_t NOT_SET = 0xFF;
+    uint16_t widthFM = 0;                            /* kHz, 0 = automatic */
+    uint16_t widthsAM[4] = {4000, 2700, 8000, 1500}; /* Hz, for each kind */
+    uint8_t agc[2] = {NOT_SET, NOT_SET};
+    uint8_t deemphasis = NOT_SET;
+    uint8_t outputMode = NOT_SET;
+    uint8_t equalizer = NOT_SET;
+    uint8_t volume = 100;
 
     static constexpr uint32_t minHfFreq = 144;
     static constexpr uint32_t maxHfFreq = 27000;
     uint32_t minVhfFreq = 65000;
     static constexpr uint32_t maxVhfFreq = 108000;
 
+    /* With the patches for SSB. Above 210 MHz there are gaps */
+    static constexpr uint32_t minWideFreq = 10;
+    static constexpr uint32_t maxWideFreq = 32760;
+    static constexpr uint32_t maxVhfWideFreq = 327100;
+
+    /* From here the spectrum is upside down, in Hz */
+    static constexpr int32_t mixerChange = 2300000;
+
     static constexpr Timer::Interval rdsInterval = 87 / 2;
+    static constexpr Timer::Interval rdsRawInterval = 27 / 2;
     static constexpr Timer::Interval qualityInterval = (TUNER_I2C_CLOCK >= 200000L) ? 2 : 4;
     RingBuffer<int16_t, int32_t, 100 / qualityInterval> rssi;
     RingBuffer<uint16_t, uint32_t, 300 / qualityInterval> cci;
@@ -92,12 +185,17 @@ private:
     uint16_t squelchWam = 0xFFFF;
     int16_t  squelchOffset = 32767;
 
+    /* Latest raw modulation reading of AM [*0.1%],
+       exposed via getQualityModulation() */
+    uint16_t modulation = 0;
+
     Timer timerQuality;
 #if TUNER_TEF668X_RDS_DAVN == false
     Timer timerRds;
 #endif
     Timer timerMute;
     Timer timerUnmute;
+    Timer timerTone;
 };
 
 #endif

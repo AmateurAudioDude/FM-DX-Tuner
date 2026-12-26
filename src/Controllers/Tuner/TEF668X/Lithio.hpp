@@ -49,7 +49,8 @@ enum Module : uint8_t
     MODULE_FM = 32,
     MODULE_AM = 33,
     MODULE_AUDIO = 48,
-    MODULE_APPL = 64
+    MODULE_APPL = 64,
+    MODULE_MEMORY = 250
 };
 
 enum FM : uint8_t
@@ -172,6 +173,7 @@ enum Audio : uint8_t
 enum APPL : uint8_t
 {
     APPL_Set_OperationMode = 1,
+    APPL_Unlock = 2,
     APPL_Set_GPIO = 3,
     APPL_Set_ReferenceClock = 4,
     APPL_Activate = 5,
@@ -180,6 +182,14 @@ enum APPL : uint8_t
     APPL_Get_Identification = 130,
     APPL_Get_LastWrite = 131,
     APPL_Get_Interface_Status = 135
+};
+
+enum Memory : uint8_t
+{
+    MEMORY_Set_Type = 1,
+    MEMORY_Write = 2,
+    MEMORY_Read_4_Words = 129,
+    MEMORY_Read = 130
 };
 
 enum State : uint16_t
@@ -248,7 +258,7 @@ const uint8_t LITHIO_RESET[] PROGMEM =
 
 const uint8_t LITHIO_CONFIG[] PROGMEM =
 {
-    LITHIO_DATA(MODULE_FM, FM_Set_NoiseBlanker, 1, 1, 1000, 1000),
+    LITHIO_DATA(MODULE_FM, FM_Set_NoiseBlanker, 1, 1, 1250, 1000, 950),
     LITHIO_DATA(MODULE_FM, FM_Set_NoiseBlanker_Options, 1, 225, 112, 250, 225),
     LITHIO_DATA(MODULE_FM, FM_Set_LevelStep, 1, (uint16_t)-1, (uint16_t)-1, (uint16_t)-1, (uint16_t)-1, (uint16_t)-4, (uint16_t)-8, 0),
     LITHIO_DATA(MODULE_FM, FM_Set_LevelOffset, 1, (uint16_t)((int16_t)((TUNER_TEF668X_FM_LEVEL_OFFSET) * 10))),
@@ -337,13 +347,54 @@ const uint16_t LITHIO_BANDWIDTH_FM[] PROGMEM
     0
 };
 
+/* [0.1 kHz] */
 const uint16_t LITHIO_BANDWIDTH_AM[] PROGMEM
 {
-    3,
-    4,
-    6,
-    8,
+    30,
+    40,
+    60,
+    80,
     0
+};
+
+/* The same with the filters below */
+const uint16_t LITHIO_BANDWIDTH_AM_V205[] PROGMEM
+{
+    18,
+    20,
+    24,
+    30,
+    35,
+    40,
+    47,
+    51,
+    70,
+    100,
+    120,
+    170,
+    60,
+    80,
+    0
+};
+
+/* For all widths above except the last two, which are fixed in the chip. The
+   first half of 16 taps, the second is its mirror. Like the widths, from
+   TEF6686_ESP32 v3.0.0 by PE5PVB (GPL-3.0) */
+const uint8_t LITHIO_FILTER_AM_COUNT = 12;
+const int16_t LITHIO_FILTER_AM[] PROGMEM
+{
+    149, 512, 945, 1628, 2358, 3100, 3681, 4010,
+    -38, 230, 658, 1365, 2281, 3256, 4080, 4553,
+    -113, -37, 269, 967, 2062, 3375, 4573, 5290,
+    -31, -93, -63, 346, 1435, 3206, 5154, 6451,
+    -292, -506, -484, 150, 1570, 3572, 5563, 6811,
+    -64, -268, -516, -378, 751, 3075, 5910, 7890,
+    1, -412, -897, -911, 349, 3087, 6426, 8741,
+    108, -190, -800, -1164, -195, 2674, 6562, 9390,
+    370, 881, 451, -1143, -2141, 320, 6211, 11435,
+    -91, -533, 175, 1335, -862, -3174, 3856, 15679,
+    614, 252, -1105, 790, 1441, -3548, 1068, 16871,
+    1046, -731, 704, -364, -451, 2034, -5372, 19517
 };
 
 #endif

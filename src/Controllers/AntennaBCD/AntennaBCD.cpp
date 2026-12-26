@@ -15,8 +15,8 @@
  */
 
 #include <Arduino.h>
-#include "../../Comm.hpp"
 #include "AntennaBCD.hpp"
+#include "../../Utils/Utils.hpp"
 
 void
 AntennaBCD::setup()
@@ -48,7 +48,7 @@ AntennaBCD::getCommands(uint8_t *len)
 {
     static constexpr Command commands[] =
     {
-        { "Z", &this->cbRequest }
+        { 'Z', &this->cbRequest }
     };
 
     *len = sizeof(commands) / sizeof(Command);
@@ -57,9 +57,7 @@ AntennaBCD::getCommands(uint8_t *len)
 
 void AntennaBCD::print()
 {
-    Comm.print('Z');
-    Comm.print(this->current, DEC);
-    Comm.print('\n');
+    Utils::serialValue('Z', this->current);
 }
 
 bool

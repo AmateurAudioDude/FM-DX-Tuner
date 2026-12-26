@@ -26,8 +26,31 @@ public:
     
     void read(uint8_t module, uint8_t command, uint8_t length, uint16_t *bufferOut);
     void write(uint8_t module, uint8_t command, uint8_t length, ...);
+
+    /* One or two values, this takes much less space than variable arguments */
+    void write(uint8_t module, uint8_t command, uint8_t length, uint16_t value)
+    {
+        (void)length;
+        this->writeOne(module, command, value);
+    }
+    void write(uint8_t module, uint8_t command, uint8_t length, uint16_t value, uint16_t value2)
+    {
+        (void)length;
+        this->writeTwo(module, command, value, value2);
+    }
+
+    void readMemory(uint8_t command, uint16_t address, uint8_t length, uint16_t *bufferOut);
+    void writeMemory(uint16_t address, uint16_t value);
     void writePatch(const uint8_t *data, size_t dataLen);
+    void writePatchBlock(const uint8_t *data, uint8_t length);
     void writeConfig(const uint8_t *data);
+
+private:
+    void startCommand(uint8_t module, uint8_t command);
+    void writeValue(uint16_t value);
+    void writeOne(uint8_t module, uint8_t command, uint16_t value);
+    void writeTwo(uint8_t module, uint8_t command, uint16_t value, uint16_t value2);
+    void receive(uint8_t length, uint16_t *bufferOut);
 };
 
 #endif

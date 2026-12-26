@@ -30,7 +30,7 @@ public:
 
 struct Command
 {
-    const char* name;
+    char name;
     bool (*callback)(Controller*, const char*);
 };
 

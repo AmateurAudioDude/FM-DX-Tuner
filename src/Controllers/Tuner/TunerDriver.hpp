@@ -27,8 +27,14 @@ public:
     enum TuneFlags : uint8_t
     {
         TUNE_DEFAULT = 0,
-        TUNE_SCAN = 1 << 0
+        TUNE_SCAN = 1 << 0,
+        TUNE_SEEK = 1 << 1
     };
+
+    friend inline TuneFlags operator|(TuneFlags a, TuneFlags b)
+    {
+        return static_cast<TuneFlags>(static_cast<uint8_t>(a) | static_cast<uint8_t>(b));
+    }
 
     enum QualityMode : uint8_t
     {
@@ -36,42 +42,33 @@ public:
         QUALITY_FAST = 1
     };
 
-    virtual void setup() = 0;
-    virtual bool start() = 0;
-    virtual void shutdown() = 0;
-    virtual void hello() = 0;
-    virtual void loop() = 0;
+    /* Not virtual, that takes a lot of space on AVR. The other classes use
+       the driver of Config.hpp itself (Driver.hpp), and a driver only needs
+       its own version of the functions below when it supports them */
+    bool setDemod(Demod value) { return value == DEMOD_AM; }
+    bool setFine(int16_t value) { return value == 0; }
+    void setCrystal(int16_t value) { (void)value; }
+    bool setRdsRaw(bool value) { (void)value; return false; }
+    bool getRdsRaw(uint32_t &bits, bool &lost) { (void)bits; (void)lost; return false; }
+    bool setMpx(bool value) { (void)value; return false; }
+    bool setMpxSlow(uint8_t step) { (void)step; return false; }
+    bool getMpx(uint16_t *status) { (void)status; return false; }
+    void getMpxSamples(uint8_t index, uint16_t *samples) { (void)index; (void)samples; }
+    bool getTone(uint16_t *tone) { (void)tone; return false; }
+    bool getSquelch() { return true; }
+    int16_t getQualityNoise(QualityMode mode) { (void)mode; return -1; }
+    int16_t getQualityCoChannel(QualityMode mode) { (void)mode; return -1; }
 
-    virtual void resetQuality() = 0;
-    virtual void resetRds() = 0;
-
-    virtual bool setMode(Mode value) = 0;
-    virtual bool setFrequency(uint32_t value, TuneFlags flags) = 0;
-    virtual bool setBandwidth(uint32_t value) = 0;
-    virtual bool setDeemphasis(uint32_t value) = 0;
-    virtual bool setAgc(uint32_t value) = 0;
-    virtual bool setAlignment(uint32_t value) = 0;
-    virtual bool setVolume(uint8_t value) = 0;
-    virtual bool setOutputMode(OutputMode value) = 0;
-    virtual bool setCustom(const char *name, const char *value) = 0;
-
-    virtual bool getQuality() = 0;
-    virtual int16_t getQualityRssi(QualityMode mode) = 0;
-    virtual int16_t getQualityCci(QualityMode mode) = 0;
-    virtual int16_t getQualityAci(QualityMode mode) = 0;
-    virtual int16_t getQualityModulation(QualityMode mode) = 0;
-    virtual int16_t getQualityOffset(QualityMode mode) = 0;
-    virtual int16_t getQualityBandwidth(QualityMode mode) = 0;
-    virtual bool getQualityStereo(QualityMode mode) = 0;
-    virtual bool getSquelch() { return true; }
-
-    virtual const char* getName() = 0;
-    
     Mode getMode();
     uint32_t getFrequency();
     uint32_t getStep();
     uint32_t getBandwidth();
     uint32_t getAlignment();
+    Demod getDemod() { return this->demod; }
+    int16_t getFine() { return this->fine; }
+
+    /* For the next frequency, before it is set */
+    void presetFine(int16_t value) { this->fine = value; }
 
     RdsGroupBuffer rdsBuffer;
     RdsPiBuffer piBuffer;
@@ -82,6 +79,10 @@ protected:
     uint32_t step = 0;
     uint32_t bandwidth = 0;
     uint32_t alignment = 0;
+
+    /* Used in AM mode only, fine is in Hz */
+    Demod demod = DEMOD_AM;
+    int16_t fine = 0;
 };
 
 #endif

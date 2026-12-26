@@ -48,7 +48,7 @@ Antenna::getCommands(uint8_t *len)
 {
     static constexpr Command commands[] =
     {
-        { "Z", &this->cbRequest }
+        { 'Z', &this->cbRequest }
     };
 
     *len = sizeof(commands) / sizeof(Command);

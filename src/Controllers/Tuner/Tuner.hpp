@@ -19,7 +19,7 @@
 
 #include "../Controller.hpp"
 #include "../../Utils/Timer.hpp"
-#include "TunerDriver.hpp"
+#include "Driver.hpp"
 #include "Volume.hpp"
 #include "Squelch.hpp"
 #include "Scan.hpp"
@@ -29,7 +29,7 @@
 class Tuner : public Controller
 {
 public:
-    Tuner(TunerDriver &_driver) : driver(_driver) {};
+    Tuner(TUNER_DRIVER &_driver) : driver(_driver) {};
     void setup() override;
     void hello() override;
     void loop() override;
@@ -41,40 +41,42 @@ public:
 
 private:
     void handleRds();
+    void handleMpx();
+    void handleTone();
     void handleQuality();
     void handleSquelch();
     void handleAutosquelch();
     void handleScan();
 
+    /* Before a command, false when a scan is running */
+    bool prepare();
+
     /* Callbacks for dispatcher */
     static bool cbCancel(Controller *instance, const char *args);
     static bool cbMode(Controller *instance, const char *args);
     static bool cbFrequency(Controller *instance, const char *args);
-    static bool cbDeemphasis(Controller *instance, const char *args);
-    static bool cbAgc(Controller *instance, const char *args);
-    static bool cbAlignment(Controller *instance, const char *args);
-    static bool cbBandwidth(Controller *instance, const char *args);
-    static bool cbVolume(Controller *instance, const char *args);
-    static bool cbSquelch(Controller *instance, const char *args);
-    static bool cbAutosquelch(Controller *instance, const char *args);
-    static bool cbOutputMode(Controller *instance, const char *args);
-    static bool cbQuality(Controller *instance, const char *args);
+    static bool cbSetting(Controller *instance, const char *args);
     static bool cbScan(Controller *instance, const char *args);
     static bool cbCustom(Controller *instance, const char *args);
+    static bool cbSeek(Controller *instance, const char *args);
+    static bool cbStartup(Controller *instance, const char *args);
+    static bool cbExtended(Controller *instance, const char *args);
 
-    void feedback(const char *message, uint32_t value);
-    void feedback2(const char *message, uint32_t value, uint32_t value2);
+    void feedback2(char name, uint32_t value, uint32_t value2);
 
     TunerDriver::QualityMode qualityMode = TunerDriver::QUALITY_DEFAULT;
     static constexpr uint8_t squelchTimeout = 5;
     static constexpr uint8_t autosquelchTimeout = 20;
 
-    TunerDriver &driver;
+    TUNER_DRIVER &driver;
     Volume volume{driver};
     Squelch squelch{volume, squelchTimeout};
     Squelch autosquelch{volume, autosquelchTimeout};
     Scan scan{driver, volume};
     bool stereo = true;
+
+    /* 0 = nothing to send, 1 = waiting for the samples, 2 and up = lines of samples */
+    uint8_t mpxLine = 0;
 
     uint32_t lastFrequency[2] = {0, 0};
 

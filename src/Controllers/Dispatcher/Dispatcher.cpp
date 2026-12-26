@@ -68,8 +68,9 @@ Dispatcher::await()
 {
     for (;;)
     {
-        if (this->read() && 
-            strcmp(buff, FMDX_TUNER_PROTOCOL_STARTUP) == 0)
+        if (this->read() &&
+            buff[0] == FMDX_TUNER_PROTOCOL_STARTUP &&
+            buff[1] == '\0')
         {
             this->running = true;
             return;
@@ -117,7 +118,7 @@ Dispatcher::read()
 void
 Dispatcher::process()
 {
-    const char name[] = { buff[0] , '\0'};
+    const char name = buff[0];
     char *args = this->parseArgs();
     bool ret = false;
     
@@ -128,7 +129,7 @@ Dispatcher::process()
 
         for (uint8_t j = 0; j < cmd_len; j++)
         {
-            if (strcmp(cmd[j].name, name) == 0)
+            if (cmd[j].name == name)
             {
                 ret = cmd[j].callback(this->ctrl[i], args);
                 break;

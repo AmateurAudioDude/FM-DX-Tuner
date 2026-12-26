@@ -27,35 +27,35 @@
 class SAF7730 : public TunerDriver
 {
 public:
-    void setup() override;
-    bool start() override;
-    void shutdown() override;
-    void hello() override;
-    void loop() override;
+    void setup();
+    bool start();
+    void shutdown();
+    void hello();
+    void loop();
 
-    void resetQuality() override;
-    void resetRds() override;
+    void resetQuality();
+    void resetRds();
 
-    bool setMode(Mode value) override;
-    bool setFrequency(uint32_t value, TuneFlags flags) override;
-    bool setBandwidth(uint32_t value) override;
-    bool setDeemphasis(uint32_t value) override;
-    bool setAgc(uint32_t value) override;
-    bool setAlignment(uint32_t value) override;
-    bool setVolume(uint8_t value) override;
-    bool setOutputMode(OutputMode value) override;
-    bool setCustom(const char *name, const char *value) override;
+    bool setMode(Mode value);
+    bool setFrequency(uint32_t value, TuneFlags flags);
+    bool setBandwidth(uint32_t value);
+    bool setDeemphasis(uint32_t value);
+    bool setAgc(uint32_t value);
+    bool setAlignment(uint32_t value);
+    bool setVolume(uint8_t value);
+    bool setOutputMode(OutputMode value);
+    bool setCustom(const char *name, const char *value);
 
-    bool getQuality() override;
-    int16_t getQualityRssi(QualityMode mode) override;
-    int16_t getQualityCci(QualityMode mode) override;
-    int16_t getQualityAci(QualityMode mode) override;
-    int16_t getQualityModulation(QualityMode mode) override;
-    int16_t getQualityOffset(QualityMode mode) override;
-    int16_t getQualityBandwidth(QualityMode mode) override;
-    bool getQualityStereo(QualityMode mode) override;
+    bool getQuality();
+    int16_t getQualityRssi(QualityMode mode);
+    int16_t getQualityCci(QualityMode mode);
+    int16_t getQualityAci(QualityMode mode);
+    int16_t getQualityModulation(QualityMode mode);
+    int16_t getQualityOffset(QualityMode mode);
+    int16_t getQualityBandwidth(QualityMode mode);
+    bool getQualityStereo(QualityMode mode);
     
-    const char* getName() override;
+    const char* getName();
 
 private:
     void readVersion();

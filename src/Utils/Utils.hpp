@@ -24,6 +24,12 @@ public:
     static void serialHex16(uint16_t value);
     static void serialHexPi(uint16_t value, uint8_t error);
     static void serialDecimal(int16_t value, uint8_t precision);
+
+    /* A letter, a number and the end of the line */
+    static void serialValue(char name, uint32_t value);
+
+    /* Inline would take more space */
+    static void serialEnd() __attribute__((noinline));
 };
 
 #endif

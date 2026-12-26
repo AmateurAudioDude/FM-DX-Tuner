@@ -19,6 +19,21 @@
 #include "Utils.hpp"
 
 void
+Utils::serialEnd()
+{
+    Comm.print('\n');
+}
+
+void
+Utils::serialValue(char     name,
+                   uint32_t value)
+{
+    Comm.print(name);
+    Comm.print(value, DEC);
+    Utils::serialEnd();
+}
+
+void
 Utils::serialHex8(uint8_t value)
 {
     Comm.print(value >> 4, HEX);
@@ -48,7 +63,8 @@ void
 Utils::serialDecimal(int16_t value,
                      uint8_t precision)
 {
-    int32_t multiplier = 1;
+    /* Enough for a precision of 4 */
+    int16_t multiplier = 1;
     for (uint8_t i = 0; i < precision; i++)
     {
         multiplier *= 10;

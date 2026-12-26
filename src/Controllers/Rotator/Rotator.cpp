@@ -78,7 +78,7 @@ Rotator::getCommands(uint8_t *len)
 {
     static constexpr Command commands[] =
     {
-        { "C", &this->cbRequest }
+        { 'C', &this->cbRequest }
     };
 
     *len = sizeof(commands) / sizeof(Command);

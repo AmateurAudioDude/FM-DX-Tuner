@@ -26,18 +26,39 @@
 #endif
 
 void
-I2cTef668x::read(uint8_t   module,
-                 uint8_t   command,
-                 uint8_t   length,
-                 uint16_t *bufferOut)
+I2cTef668x::startCommand(uint8_t module,
+                         uint8_t command)
 {
     this->busStartWrite();
     this->busWrite(module);
     this->busWrite(command);
     constexpr uint8_t index = 1;
     this->busWrite(index);
+}
+
+void
+I2cTef668x::writeValue(uint16_t value)
+{
+    this->busWrite((uint8_t)(value >> 8));
+    this->busWrite((uint8_t)value);
+}
+
+void
+I2cTef668x::read(uint8_t   module,
+                 uint8_t   command,
+                 uint8_t   length,
+                 uint16_t *bufferOut)
+{
+    this->startCommand(module, command);
     this->busStop();
 
+    this->receive(length, bufferOut);
+}
+
+void
+I2cTef668x::receive(uint8_t   length,
+                    uint16_t *bufferOut)
+{
     /* Add latency for 400 kHz I2C bus */
     constexpr unsigned int readLatency = 27;
     delayMicroseconds(readLatency);
@@ -69,23 +90,59 @@ I2cTef668x::write(uint8_t module,
     va_list args;
     va_start(args, length);
 
-    this->busStartWrite();
-    this->busWrite(module);
-    this->busWrite(command);
-    constexpr uint8_t index = 1;
-    this->busWrite(index);
+    this->startCommand(module, command);
 
     for (uint8_t i = 0; i < length; i++)
     {
-        uint16_t buffer = va_arg(args, int);
-        this->busWrite((uint8_t)(buffer >> 8));
-        this->busWrite((uint8_t)buffer);
+        this->writeValue(va_arg(args, int));
     }
 
     this->busStop();
     va_end(args);
 }
 
+void
+I2cTef668x::writeOne(uint8_t  module,
+                     uint8_t  command,
+                     uint16_t value)
+{
+    this->startCommand(module, command);
+    this->writeValue(value);
+    this->busStop();
+}
+
+void
+I2cTef668x::writeTwo(uint8_t  module,
+                     uint8_t  command,
+                     uint16_t value,
+                     uint16_t value2)
+{
+    this->startCommand(module, command);
+    this->writeValue(value);
+    this->writeValue(value2);
+    this->busStop();
+}
+
+void
+I2cTef668x::readMemory(uint8_t   command,
+                       uint16_t  address,
+                       uint8_t   length,
+                       uint16_t *bufferOut)
+{
+    this->writeTwo(MODULE_MEMORY, command, 0, address);
+    this->receive(length, bufferOut);
+}
+
+void
+I2cTef668x::writeMemory(uint16_t address,
+                        uint16_t value)
+{
+    this->startCommand(MODULE_MEMORY, MEMORY_Write);
+    this->writeValue(0);
+    this->writeValue(address);
+    this->writeValue(value);
+    this->busStop();
+}
 
 void
 I2cTef668x::writePatch(const uint8_t *data,
@@ -108,6 +165,21 @@ I2cTef668x::writePatch(const uint8_t *data,
         this->busStop();
         dataLen -= len;
     }
+}
+
+void
+I2cTef668x::writePatchBlock(const uint8_t *data,
+                            uint8_t        length)
+{
+    this->busStartWrite();
+    this->busWrite(MODULE_PATCH);
+
+    while (length--)
+    {
+        this->busWrite(*data++);
+    }
+
+    this->busStop();
 }
 
 void

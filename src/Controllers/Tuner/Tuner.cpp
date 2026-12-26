@@ -22,6 +22,13 @@
 #include "../../../Config.hpp"
 #include "../Led/Led.hpp"
 
+static void
+printExtended(char type)
+{
+    Comm.print('N');
+    Comm.print(type);
+}
+
 void
 Tuner::setup()
 {
@@ -46,6 +53,8 @@ Tuner::loop()
     }
 
     this->handleRds();
+    this->handleMpx();
+    this->handleTone();
 
     if (this->driver.getQuality())
     {
@@ -70,17 +79,20 @@ Tuner::getCommands(uint8_t *len)
         { FMDX_TUNER_PROTOCOL_CANCEL, &this->cbCancel },
         { FMDX_TUNER_PROTOCOL_MODE, &this->cbMode },
         { FMDX_TUNER_PROTOCOL_TUNE, &this->cbFrequency },
-        { FMDX_TUNER_PROTOCOL_DEEMPHASIS, &this->cbDeemphasis },
-        { FMDX_TUNER_PROTOCOL_AGC, &this->cbAgc },
-        { FMDX_TUNER_PROTOCOL_ALIGNMENT, &this->cbAlignment },
-        { FMDX_TUNER_PROTOCOL_BANDWIDTH, &this->cbBandwidth },
-        { FMDX_TUNER_PROTOCOL_VOLUME, &this->cbVolume },
-        { FMDX_TUNER_PROTOCOL_SQUELCH, &this->cbSquelch },
-        { FMDX_TUNER_PROTOCOL_AUTOSQUELCH, &this->cbAutosquelch },
-        { FMDX_TUNER_PROTOCOL_OUTPUT_MODE, &this->cbOutputMode },
-        { FMDX_TUNER_PROTOCOL_QUALITY, &this->cbQuality },
+        { FMDX_TUNER_PROTOCOL_DEEMPHASIS, &this->cbSetting },
+        { FMDX_TUNER_PROTOCOL_AGC, &this->cbSetting },
+        { FMDX_TUNER_PROTOCOL_ALIGNMENT, &this->cbSetting },
+        { FMDX_TUNER_PROTOCOL_BANDWIDTH, &this->cbSetting },
+        { FMDX_TUNER_PROTOCOL_VOLUME, &this->cbSetting },
+        { FMDX_TUNER_PROTOCOL_SQUELCH, &this->cbSetting },
+        { FMDX_TUNER_PROTOCOL_AUTOSQUELCH, &this->cbSetting },
+        { FMDX_TUNER_PROTOCOL_OUTPUT_MODE, &this->cbSetting },
+        { FMDX_TUNER_PROTOCOL_QUALITY, &this->cbSetting },
         { FMDX_TUNER_PROTOCOL_SCAN, &this->cbScan },
-        { FMDX_TUNER_PROTOCOL_CUSTOM, &this->cbCustom }
+        { FMDX_TUNER_PROTOCOL_CUSTOM, &this->cbCustom },
+        { FMDX_TUNER_PROTOCOL_SEEK, &this->cbSeek },
+        { FMDX_TUNER_PROTOCOL_STARTUP, &this->cbStartup },
+        { FMDX_TUNER_PROTOCOL_EXTENDED, &this->cbExtended }
     };
 
     *len = sizeof(commands) / sizeof(Command);
@@ -90,6 +102,8 @@ Tuner::getCommands(uint8_t *len)
 bool
 Tuner::start()
 {
+    this->mpxLine = 0;
+
     if (this->driver.start())
     {
         constexpr Timer::Interval qualityInterval = 66;
@@ -140,9 +154,18 @@ Tuner::handleQuality()
 {
     const auto pilot = this->driver.getQualityStereo(this->qualityMode);
     const auto rssi = this->driver.getQualityRssi(this->qualityMode);
-    const auto cci = this->driver.getQualityCci(this->qualityMode);
-    const auto aci = this->driver.getQualityAci(this->qualityMode);
-    const auto bw = this->driver.getQualityBandwidth(this->qualityMode);
+
+    /* The last one is the peak deviation in 0.1 kHz on FM
+       and the modulation in 0.1 % on AM */
+    const int16_t values[] =
+    {
+        this->driver.getQualityCci(this->qualityMode),
+        this->driver.getQualityAci(this->qualityMode),
+        this->driver.getQualityBandwidth(this->qualityMode),
+        this->driver.getQualityNoise(this->qualityMode),
+        this->driver.getQualityCoChannel(this->qualityMode),
+        this->driver.getQualityModulation(this->qualityMode)
+    };
 
     Comm.print('S');
 
@@ -157,25 +180,130 @@ Tuner::handleQuality()
 
     Utils::serialDecimal(rssi, 2);
 
-    Comm.print(',');
-    Comm.print(cci, DEC);
-    Comm.print(',');
-    Comm.print(aci, DEC);
-    Comm.print(',');
-    Comm.print(bw, DEC);
-    Comm.print('\n');
+    for (uint8_t i = 0; i < sizeof(values) / sizeof(int16_t); i++)
+    {
+        Comm.print(',');
+        Comm.print(values[i], DEC);
+    }
+    Utils::serialEnd();
+}
+
+void
+Tuner::handleTone()
+{
+    /* For a CW decoder on the other side: the
+       time in ms and both parts of the tone */
+    uint16_t tone[4];
+    if (this->driver.getTone(tone))
+    {
+        printExtended('c');
+        Utils::serialHex8((uint8_t)millis());
+        Utils::serialHex16(tone[0]);
+        Utils::serialHex16(tone[1]);
+        Utils::serialEnd();
+    }
+}
+
+void
+Tuner::handleMpx()
+{
+    if (this->mpxLine == 0)
+    {
+        return;
+    }
+
+#ifdef ARDUINO_ARCH_AVR
+    /* Only when the whole line fits, so nothing waits for the serial port */
+    constexpr int lineLength = 36;
+    if (Comm.availableForWrite() < lineLength)
+    {
+        return;
+    }
+#endif
+
+    if (this->mpxLine == 1)
+    {
+        uint16_t status[5];
+        if (this->driver.getMpx(status))
+        {
+            printExtended('m');
+            Comm.print('!');
+
+            /* The last two are the time and the stored words of slow samples */
+            const uint8_t length = (status[3] ? 5 : 3);
+            for (uint8_t i = 0; i < length; i++)
+            {
+                Utils::serialHex16(status[i]);
+            }
+            Utils::serialEnd();
+            this->mpxLine++;
+        }
+        return;
+    }
+
+    /* 24 samples in a line, 6 bits in a character from '0' to 'o' */
+    constexpr uint8_t blocks = 512 / 8;
+    uint8_t index = (this->mpxLine - 2) * 3;
+    uint16_t bits = 0;
+    uint8_t count = 0;
+
+    printExtended('m');
+
+    for (uint8_t block = 0; block < 3 && index < blocks; block++)
+    {
+        uint16_t samples[4];
+        this->driver.getMpxSamples(index++, samples);
+
+        for (uint8_t i = 0; i < 8; i++)
+        {
+            const uint16_t pair = samples[i / 2];
+            bits = (bits << 8) | ((i % 2) ? (uint8_t)pair : (uint8_t)(pair >> 8));
+            count += 8;
+
+            while (count >= 6)
+            {
+                count -= 6;
+                Comm.print((char)('0' + ((bits >> count) & 0x3F)));
+            }
+        }
+    }
+
+    if (count)
+    {
+        Comm.print((char)('0' + ((bits << (6 - count)) & 0x3F)));
+    }
+
+    Utils::serialEnd();
+    this->mpxLine = (index < blocks ? this->mpxLine + 1 : 0);
 }
 
 void
 Tuner::handleRds()
 {
+    uint32_t rawBits = 0;
+    bool rawLost = false;
+    if (this->driver.getRdsRaw(rawBits, rawLost))
+    {
+        if (rawLost)
+        {
+            printExtended('r');
+            Comm.print('!');
+            Utils::serialEnd();
+        }
+
+        printExtended('r');
+        Utils::serialHex16((uint16_t)(rawBits >> 16));
+        Utils::serialHex16((uint16_t)rawBits);
+        Utils::serialEnd();
+    }
+
     uint16_t pi;
     RdsPiBuffer::State piState = this->driver.piBuffer.get(pi);
     if (piState != RdsPiBuffer::STATE_INVALID)
     {
         Comm.print('P');
         Utils::serialHexPi(pi, (uint8_t)piState);
-        Comm.print('\n');
+        Utils::serialEnd();
     }
 
     uint16_t *rdsData;
@@ -198,7 +326,7 @@ Tuner::handleRds()
         legacyStatus |= (rdsStatus & B00000011) << 4;
         Utils::serialHex8(legacyStatus);
 #endif
-        Comm.print('\n');
+        Utils::serialEnd();
     }
 }
 
@@ -242,6 +370,19 @@ Tuner::handleAutosquelch()
 }
 
 bool
+Tuner::prepare()
+{
+    if (this->scan.isScanning())
+    {
+        return false;
+    }
+
+    /* Ends a seek */
+    this->scan.stop();
+    return true;
+}
+
+bool
 Tuner::cbCancel(Controller *instance,
              const char *args)
 {
@@ -261,7 +402,12 @@ Tuner::cbMode(Controller *instance,
               const char *args)
 {
     Tuner *tuner = (Tuner*)instance;
-    tuner->cbCancel(instance, NULL);
+
+    if (!tuner->prepare())
+    {
+        return false;
+    }
+
     const Mode value = (Mode)atol(args);
 
     const Mode prevMode = tuner->driver.getMode();
@@ -272,6 +418,8 @@ Tuner::cbMode(Controller *instance,
     {
         tuner->lastFrequency[prevMode] = prevFrequency;
     }
+
+    tuner->driver.presetFine(0);
 
     bool ok;
     if ((value == MODE_FM || value == MODE_AM) &&
@@ -288,7 +436,8 @@ Tuner::cbMode(Controller *instance,
     if (ok)
     {
         tuner->clear();
-        tuner->feedback(FMDX_TUNER_PROTOCOL_MODE, value);
+        Utils::serialValue(FMDX_TUNER_PROTOCOL_MODE, value);
+        Utils::serialValue(FMDX_TUNER_PROTOCOL_BANDWIDTH, tuner->driver.getBandwidth());
 
         const uint32_t newFrequency = tuner->driver.getFrequency();
         const uint32_t newStep = tuner->driver.getStep();
@@ -309,11 +458,18 @@ Tuner::cbFrequency(Controller *instance,
                    const char *args)
 {
     Tuner *tuner = (Tuner*)instance;
-    tuner->cbCancel(instance, NULL);
+
+    if (!tuner->prepare())
+    {
+        return false;
+    }
+
     const uint32_t value = atol(args);
 
     const Mode prevMode = tuner->driver.getMode();
     const uint32_t prevFrequency = tuner->driver.getFrequency();
+    const int16_t prevFine = tuner->driver.getFine();
+    tuner->driver.presetFine(0);
     if (tuner->driver.setFrequency(value, TunerDriver::TUNE_DEFAULT))
     {
         const uint32_t newFrequency = tuner->driver.getFrequency();
@@ -327,13 +483,14 @@ Tuner::cbFrequency(Controller *instance,
         const uint32_t newMode = tuner->driver.getMode();
         if (prevMode != newMode)
         {
-            tuner->feedback(FMDX_TUNER_PROTOCOL_MODE, newMode);
+            Utils::serialValue(FMDX_TUNER_PROTOCOL_MODE, newMode);
+            Utils::serialValue(FMDX_TUNER_PROTOCOL_BANDWIDTH, tuner->driver.getBandwidth());
         }
 
         tuner->feedback2(FMDX_TUNER_PROTOCOL_TUNE, newFrequency, step);
 
         const uint32_t newAlignment = tuner->driver.getAlignment();
-        tuner->feedback(FMDX_TUNER_PROTOCOL_ALIGNMENT, newAlignment);
+        Utils::serialValue(FMDX_TUNER_PROTOCOL_ALIGNMENT, newAlignment);
 
         const Mode curMode = tuner->driver.getMode();
         if (curMode == MODE_FM || curMode == MODE_AM)
@@ -349,176 +506,97 @@ Tuner::cbFrequency(Controller *instance,
         return true;
     }
 
+    tuner->driver.presetFine(prevFine);
     return false;
 }
 
+/* The commands with one number, which is the answer too. Together
+   these take much less space than a function for each */
 bool
-Tuner::cbDeemphasis(Controller *instance,
-                    const char *args)
-{
-    Tuner *tuner = (Tuner*)instance;
-    tuner->cbCancel(instance, NULL);
-    const uint32_t value = atol(args);
-
-    if (tuner->driver.setDeemphasis(value))
-    {
-        tuner->feedback(FMDX_TUNER_PROTOCOL_DEEMPHASIS, value);
-        return true;
-    }
-
-    return false;
-}
-
-bool
-Tuner::cbAgc(Controller *instance,
-             const char *args)
-{
-    Tuner *tuner = (Tuner*)instance;
-    tuner->cbCancel(instance, NULL);
-    const uint32_t value = atol(args);
-
-    if (tuner->driver.setAgc(value))
-    {
-        tuner->feedback(FMDX_TUNER_PROTOCOL_AGC, value);
-        return true;
-    }
-
-    return false;
-}
-
-bool
-Tuner::cbAlignment(Controller *instance,
-                   const char *args)
-{
-    Tuner *tuner = (Tuner*)instance;
-    tuner->cbCancel(instance, NULL);
-    const uint32_t value = atol(args);
-
-    if (tuner->driver.setAlignment(value))
-    {
-        tuner->feedback(FMDX_TUNER_PROTOCOL_ALIGNMENT, tuner->driver.getAlignment());
-        return true;
-    }
-
-    return false;
-}
-
-bool
-Tuner::cbBandwidth(Controller *instance,
-                   const char *args)
-{
-    Tuner *tuner = (Tuner*)instance;
-    tuner->cbCancel(instance, NULL);
-    const uint32_t value = atol(args);
-
-    if (tuner->driver.setBandwidth(value))
-    {
-        tuner->feedback(FMDX_TUNER_PROTOCOL_BANDWIDTH, tuner->driver.getBandwidth());
-        return true;
-    }
-
-    return false;
-}
-
-bool
-Tuner::cbVolume(Controller *instance,
-                const char *args)
-{
-    Tuner *tuner = (Tuner*)instance;
-    tuner->cbCancel(instance, NULL);
-    const uint32_t value = atol(args);
-    
-    if (value <= 100)
-    {
-        tuner->volume.setVolume((uint8_t)value);
-
-        tuner->feedback(FMDX_TUNER_PROTOCOL_VOLUME, value);
-        return true;
-    }
-    
-    return false;
-}
-
-bool
-Tuner::cbSquelch(Controller *instance,
+Tuner::cbSetting(Controller *instance,
                  const char *args)
 {
     Tuner *tuner = (Tuner*)instance;
-    tuner->cbCancel(instance, NULL);
-    const int32_t value = atol(args);
 
-    if (value < 0)
+    /* The letter is in front of the arguments */
+    const char name = args[-1];
+
+    /* No prepare() for the volume: it would cause
+       a silent frequency revert mid-seek with
+       no feedback to the host */
+    if (name != FMDX_TUNER_PROTOCOL_VOLUME &&
+        !tuner->prepare())
     {
-        tuner->squelch.set(SQUELCH_STEREO, 1);
-    }
-    else if (value == 0)
-    {
-        tuner->squelch.set(SQUELCH_NONE, 0);
-    }
-    else
-    {
-        tuner->squelch.set(SQUELCH_RSSI, value);
+        return false;
     }
 
-    tuner->feedback(FMDX_TUNER_PROTOCOL_SQUELCH, value);
-    return true;
-}
+    uint32_t value = atol(args);
+    bool ok = true;
 
-bool
-Tuner::cbAutosquelch(Controller *instance,
-                     const char *args)
-{
-    Tuner *tuner = (Tuner*)instance;
-    tuner->cbCancel(instance, NULL);
-    const bool enable = (atol(args) != 0);
-
-    if (enable)
+    switch (name)
     {
-        tuner->autosquelch.set(SQUELCH_AUTO, 1);
+        case FMDX_TUNER_PROTOCOL_DEEMPHASIS:
+            ok = tuner->driver.setDeemphasis(value);
+            break;
+
+        case FMDX_TUNER_PROTOCOL_AGC:
+            ok = tuner->driver.setAgc(value);
+            break;
+
+        case FMDX_TUNER_PROTOCOL_ALIGNMENT:
+            ok = tuner->driver.setAlignment(value);
+            value = tuner->driver.getAlignment();
+            break;
+
+        case FMDX_TUNER_PROTOCOL_BANDWIDTH:
+            ok = tuner->driver.setBandwidth(value);
+            value = tuner->driver.getBandwidth();
+            break;
+
+        case FMDX_TUNER_PROTOCOL_VOLUME:
+            ok = (value <= 100);
+            if (ok)
+            {
+                tuner->volume.setVolume((uint8_t)value);
+            }
+            break;
+
+        case FMDX_TUNER_PROTOCOL_SQUELCH:
+        {
+            const bool negative = ((int32_t)value < 0);
+            tuner->squelch.set((negative ? SQUELCH_STEREO : (value ? SQUELCH_RSSI : SQUELCH_NONE)),
+                               (negative ? 1 : (int8_t)value));
+            break;
+        }
+
+        case FMDX_TUNER_PROTOCOL_AUTOSQUELCH:
+            value = (value != 0);
+            tuner->autosquelch.set((value ? SQUELCH_AUTO : SQUELCH_NONE), (int8_t)value);
+            break;
+
+        case FMDX_TUNER_PROTOCOL_OUTPUT_MODE:
+            ok = tuner->driver.setOutputMode((OutputMode)value);
+            if (ok)
+            {
+                tuner->stereo = (value == OUTPUT_MODE_STEREO);
+            }
+            break;
+
+        case FMDX_TUNER_PROTOCOL_QUALITY:
+            ok = (value <= 1000);
+            if (ok)
+            {
+                tuner->timerQuality.set(value);
+            }
+            break;
     }
-    else
+
+    if (ok)
     {
-        tuner->autosquelch.set(SQUELCH_NONE, 0);
+        Utils::serialValue(name, value);
     }
 
-    tuner->feedback(FMDX_TUNER_PROTOCOL_AUTOSQUELCH, enable ? 1 : 0);
-    return true;
-}
-
-bool
-Tuner::cbOutputMode(Controller *instance,
-                    const char *args)
-{
-    Tuner *tuner = (Tuner*)instance;
-    tuner->cbCancel(instance, NULL);
-    const OutputMode value = (OutputMode)atol(args);
-
-    if (tuner->driver.setOutputMode(value))
-    {
-        tuner->feedback(FMDX_TUNER_PROTOCOL_OUTPUT_MODE, value);
-        tuner->stereo = (value == OUTPUT_MODE_STEREO);
-        return true;
-    }
-
-    return false;
-}
-
-bool
-Tuner::cbQuality(Controller *instance,
-                 const char *args)
-{
-    Tuner *tuner = (Tuner*)instance;
-    tuner->cbCancel(instance, NULL);
-    const uint32_t value = atol(args);
-
-    if (value <= 1000)
-    {
-        tuner->timerQuality.set(value);
-        tuner->feedback(FMDX_TUNER_PROTOCOL_QUALITY, value);
-        return true;
-    }
-
-    return false;
+    return ok;
 }
 
 bool
@@ -528,27 +606,31 @@ Tuner::cbScan(Controller *instance,
     Tuner *tuner = (Tuner*)instance;
     tuner->cbCancel(instance, NULL);
 
+    if (args[0] == 'm' ||
+        args[0] == '\0')
+    {
+        tuner->scan.setRepeat(args[0] == 'm');
+        return tuner->scan.start();
+    }
+
+    const uint32_t value = atol(args + 1);
+
     switch (args[0])
     {
-        case 'm':
-        case '\0':
-            tuner->scan.setRepeat(args[0] == 'm');
-            return tuner->scan.start();
-
         case 'a':
-            tuner->scan.setFrom(atol(args+1));
+            tuner->scan.setFrom(value);
             return true;
 
         case 'b':
-            tuner->scan.setTo(atol(args+1));
+            tuner->scan.setTo(value);
             return true;
 
         case 'c':
-            tuner->scan.setStep(atol(args+1));
+            tuner->scan.setStep(value);
             return true;
 
         case 'w':
-            tuner->scan.setBandwidth(atol(args+1));
+            tuner->scan.setBandwidth(value);
             return true;
 
         case 'z':
@@ -564,38 +646,173 @@ Tuner::cbCustom(Controller *instance,
                 const char *args)
 {
     Tuner *tuner = (Tuner*)instance;
-    tuner->cbCancel(instance, NULL);
+
+    if (!tuner->prepare())
+    {
+        return false;
+    }
+
 
     if (tuner->driver.setCustom("custom", args))
     {
         Comm.print(FMDX_TUNER_PROTOCOL_CUSTOM);
         Comm.print(args);
-        Comm.print('\n');
+        Utils::serialEnd();
         return true;
     }
 
     return false;
 }
 
-void
-Tuner::feedback(const char *message,
-                uint32_t    value)
+bool
+Tuner::cbSeek(Controller *instance,
+              const char *args)
 {
-    Comm.print(message);
-    Comm.print(value, DEC);
-    Comm.print('\n');
+    Tuner *tuner = (Tuner*)instance;
+
+    if (tuner->scan.isScanning())
+    {
+        return false;
+    }
+
+    /* If a seek is in progress, redirect it from
+       wherever it currently is rather than cancelling */
+    if (!tuner->scan.isSeeking())
+    {
+        tuner->cbCancel(instance, NULL);
+    }
+
+    /* 1 = seek down, 2 = seek up (matches Search_PE5PVB_Mode) */
+    if (!args || (args[0] != '1' && args[0] != '2'))
+    {
+        return false;
+    }
+
+    /* The quality readings only suit FM and AM stations */
+    if (tuner->driver.getMode() == MODE_AM &&
+        tuner->driver.getDemod() != DEMOD_AM)
+    {
+        return false;
+    }
+
+    tuner->driver.presetFine(0);
+
+    return tuner->scan.startSeek(args[0] == '2');
 }
 
+bool
+Tuner::cbStartup(Controller *instance,
+                 const char *args)
+{
+    Tuner *tuner = (Tuner*)instance;
+    (void)args;
+
+    /* A new host has to ask for the raw RDS bits, MPX and SSB itself */
+    tuner->mpxLine = 0;
+    tuner->driver.setMpx(false);
+    tuner->driver.setDemod(DEMOD_AM);
+    return tuner->driver.setRdsRaw(false);
+}
+
+bool
+Tuner::cbExtended(Controller *instance,
+                  const char *args)
+{
+    Tuner *tuner = (Tuner*)instance;
+
+    if (tuner->scan.isActive())
+    {
+        return false;
+    }
+
+    /* Nr1 = raw RDS bits, Nr0 = RDS groups */
+    if (args[0] == 'r')
+    {
+        const bool enable = (args[1] == '1');
+        if (!tuner->driver.setRdsRaw(enable))
+        {
+            return false;
+        }
+
+        tuner->driver.piBuffer.clear();
+        tuner->driver.rdsBuffer.clear();
+        printExtended('r');
+        Comm.print(enable ? '1' : '0');
+        Utils::serialEnd();
+        return true;
+    }
+
+    /* Nm1 = 512 MPX samples once, Nm0 = MPX off, Nm2 and a digit from
+       0 to 7 = 128 groups of 4 samples, spread over 33 to 61 ms */
+    if (args[0] == 'm')
+    {
+        const bool slow = (args[1] == '2');
+        const bool enable = (slow || args[1] == '1');
+        const bool ret = (slow ? tuner->driver.setMpxSlow(args[2] & 7) :
+                                 tuner->driver.setMpx(enable));
+        tuner->mpxLine = (enable && ret);
+
+        if (!tuner->mpxLine)
+        {
+            printExtended('m');
+            Comm.print(ret ? '0' : '-');
+            Utils::serialEnd();
+        }
+        return ret;
+    }
+
+    /* Np and -1000 to 1000 = correction for the crystal in 0.1 ppm,
+       above 0 when stations are only right on a higher frequency */
+    if (args[0] == 'p')
+    {
+        const int16_t value = constrain((int16_t)atol(args + 1), -1000, 1000);
+        tuner->driver.setCrystal(value);
+        printExtended('p');
+        Comm.print(value, DEC);
+        Utils::serialEnd();
+        return true;
+    }
+
+    /* Nd0 = AM, Nd1 = USB, Nd2 = LSB, Nd3 = narrow FM, Nd4 = synchronous AM,
+       Nd5 = CW, used below 64 MHz and above 108 MHz. Nf and -999 to 999 = Hz
+       beside the frequency, until the next one. The answer is what is set
+       now, or - when not possible */
+    if (args[0] == 'd' || args[0] == 'f')
+    {
+        const bool isDemod = (args[0] == 'd');
+        const int16_t value = atol(args + 1);
+        const bool ret = (isDemod ? (value >= DEMOD_AM && value <= DEMOD_CW && tuner->driver.setDemod((Demod)value)) :
+                                    tuner->driver.setFine(value));
+
+        printExtended(args[0]);
+        if (ret)
+        {
+            Comm.print(isDemod ? (int16_t)tuner->driver.getDemod() : tuner->driver.getFine(), DEC);
+        }
+        else
+        {
+            Comm.print('-');
+        }
+        Utils::serialEnd();
+
+        if (isDemod && tuner->driver.getMode() == MODE_AM)
+        {
+            tuner->driver.resetQuality();
+            Utils::serialValue(FMDX_TUNER_PROTOCOL_BANDWIDTH, tuner->driver.getBandwidth());
+        }
+        return ret;
+    }
+
+    return false;
+}
 
 void
-Tuner::feedback2(const char *message,
-                 uint32_t    value,
-                 uint32_t    value2)
+Tuner::feedback2(char     name,
+                 uint32_t value,
+                 uint32_t value2)
 {
-    Comm.print(message);
+    Comm.print(name);
     Comm.print(value, DEC);
-    Comm.print(",");
-    Comm.print(value2, DEC);
-    Comm.print('\n');
+    Utils::serialValue(',', value2);
 }
 

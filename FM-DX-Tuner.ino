@@ -29,6 +29,9 @@
 #include "src/Comm.hpp"
 #include "Config.hpp"
 
+Dispatcher dispatcher(Comm);
+
+#if BUTTON_ENABLED
 void cbButton(uint8_t  state,
               void    *userData)
 {
@@ -40,9 +43,13 @@ void cbButton(uint8_t  state,
     }
 }
 
-Dispatcher dispatcher(Comm);
 Button button(BUTTON_PIN, &cbButton, NULL);
+#endif
+
+#if ROTATOR_ENABLED
 Rotator rotator(ROTATOR_PIN_CW, ROTATOR_PIN_CCW);
+#endif
+
 TUNER_DRIVER driver;
 Tuner tuner(driver);
 ANTENNA_DRIVER antenna(tuner, ANTENNA_PINS);

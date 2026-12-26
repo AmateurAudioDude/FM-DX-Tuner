@@ -17,12 +17,12 @@
 #ifndef FMDX_TUNER_VOLUME_H
 #define FMDX_TUNER_VOLUME_H
 
-#include "TunerDriver.hpp"
+#include "Driver.hpp"
 
 class Volume
 {
 public:
-    Volume(TunerDriver &_driver) : driver(_driver) {};
+    Volume(TUNER_DRIVER &_driver) : driver(_driver) {};
 
     void setVolume(uint8_t value);
     uint8_t getVolume(void);
@@ -32,7 +32,7 @@ public:
     bool isMuted(void);
 
 private:
-    TunerDriver &driver;
+    TUNER_DRIVER &driver;
     uint8_t volume = 100;
     uint8_t muteRefs = 0;
 };
