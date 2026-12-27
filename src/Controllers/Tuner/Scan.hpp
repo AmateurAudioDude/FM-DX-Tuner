@@ -85,8 +85,8 @@ private:
        so seek can't loop forever wrapping around an empty band */
     uint32_t seekLimitLow;
     uint32_t seekLimitHigh;
-    uint32_t seekStepCount;
-    uint32_t seekMaxSteps;
+    uint16_t seekStepCount;
+    uint16_t seekMaxSteps;
 
     /* Extra settle time at each frequency, independent of, and
        not limited by, the chip's own quality timestamp field */

@@ -178,7 +178,7 @@ Tuner::handleQuality()
         Comm.print(pilot ? 'S' : 'M');
     }
 
-    Utils::serialDecimal(rssi, 2);
+    Utils::serialDecimal(rssi);
 
     for (uint8_t i = 0; i < sizeof(values) / sizeof(int16_t); i++)
     {
@@ -408,7 +408,8 @@ Tuner::cbMode(Controller *instance,
         return false;
     }
 
-    const Mode value = (Mode)atol(args);
+    const int16_t number = atol(args);
+    const Mode value = (number == MODE_FM || number == MODE_AM ? (Mode)number : MODE_NONE);
 
     const Mode prevMode = tuner->driver.getMode();
     const uint32_t prevFrequency = tuner->driver.getFrequency();
@@ -711,6 +712,7 @@ Tuner::cbStartup(Controller *instance,
     tuner->mpxLine = 0;
     tuner->driver.setMpx(false);
     tuner->driver.setDemod(DEMOD_AM);
+    tuner->driver.setQuiet(false);
     return tuner->driver.setRdsRaw(false);
 }
 
@@ -758,6 +760,17 @@ Tuner::cbExtended(Controller *instance,
             Comm.print(ret ? '0' : '-');
             Utils::serialEnd();
         }
+        return ret;
+    }
+
+    /* Nq1 = less noise without a station on AM and SSB, Nq0 = off.
+       The answer is the same, or Nq- when not possible */
+    if (args[0] == 'q')
+    {
+        const bool ret = tuner->driver.setQuiet(args[1] == '1');
+        printExtended('q');
+        Comm.print(ret ? (args[1] == '1' ? '1' : '0') : '-');
+        Utils::serialEnd();
         return ret;
     }
 

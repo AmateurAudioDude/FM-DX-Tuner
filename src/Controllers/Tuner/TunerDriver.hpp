@@ -18,7 +18,6 @@
 #define FMDX_TUNER_TUNERDRIVER_H
 
 #include "../../Protocol.h"
-#include "RdsGroupBuffer.hpp"
 #include "RdsPiBuffer.hpp"
 
 class TunerDriver
@@ -55,6 +54,7 @@ public:
     bool getMpx(uint16_t *status) { (void)status; return false; }
     void getMpxSamples(uint8_t index, uint16_t *samples) { (void)index; (void)samples; }
     bool getTone(uint16_t *tone) { (void)tone; return false; }
+    bool setQuiet(bool value) { return !value; }
     bool getSquelch() { return true; }
     int16_t getQualityNoise(QualityMode mode) { (void)mode; return -1; }
     int16_t getQualityCoChannel(QualityMode mode) { (void)mode; return -1; }
@@ -70,7 +70,7 @@ public:
     /* For the next frequency, before it is set */
     void presetFine(int16_t value) { this->fine = value; }
 
-    RdsGroupBuffer rdsBuffer;
+    /* Each driver also has its own rdsBuffer */
     RdsPiBuffer piBuffer;
 
 protected:

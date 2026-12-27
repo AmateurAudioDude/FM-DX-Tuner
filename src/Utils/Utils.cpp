@@ -60,56 +60,26 @@ Utils::serialHexPi(uint16_t value,
 }
 
 void
-Utils::serialDecimal(int16_t value,
-                     uint8_t precision)
+Utils::serialDecimal(int16_t value)
 {
-    /* Enough for a precision of 4 */
-    int16_t multiplier = 1;
-    for (uint8_t i = 0; i < precision; i++)
+    if (value < 0)
     {
-        multiplier *= 10;
+        Comm.print('-');
+        value = -value;
     }
 
-    int16_t integer = value / multiplier;
-    int16_t fraction = value % multiplier;
-    
-    if (fraction < 0)
-    {
-        fraction = -fraction;
-        if (integer == 0)
-        {
-            Comm.print('-');
-        }
-    }
+    Comm.print(value / 100, DEC);
 
-    Comm.print(integer, DEC);
-
+    const uint8_t fraction = value % 100;
     if (fraction)
     {
         Comm.print('.');
+        Comm.print(fraction / 10, DEC);
 
-        /* Count leading zeros */
-        uint8_t i = precision;
-        int16_t tmp = fraction;
-        while (i > 0 && tmp)
+        /* No zero at the end */
+        if (fraction % 10)
         {
-            i--;
-            tmp /= 10;
+            Comm.print(fraction % 10, DEC);
         }
-
-        /* Print leading zeros */
-        while (i--)
-        {
-            Comm.print('0');
-        }
-
-        /* Remove all trailing zeros */
-        while (fraction % 10 == 0)
-        {
-            fraction /= 10;
-        }
-
-        /* Print rest of the fractional part */
-        Comm.print(fraction, DEC);
     }
 }

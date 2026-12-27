@@ -22,8 +22,6 @@
 class Dispatcher : public Controller
 {
 public:
-    Dispatcher(Stream &_stream) : stream(_stream) {};
-    
     void setup();
     void hello();
     void loop();
@@ -34,7 +32,6 @@ public:
     bool isRunning();
 
 private:
-    Stream &stream;
     Controller **ctrl;
     uint8_t ctrl_len;
 

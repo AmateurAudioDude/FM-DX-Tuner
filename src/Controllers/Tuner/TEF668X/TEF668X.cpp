@@ -70,12 +70,36 @@ static constexpr uint16_t VHF_REST = 0x17BA;
 
 static constexpr uint16_t SSB_SHIFT = 0x17B9;
 static constexpr uint16_t SSB_GAIN = 0x17BC;
+static constexpr uint16_t SSB_FLOOR = 0x17BF;
+static constexpr uint16_t SSB_FLOOR_SHIFT = 0x17C0;
 static constexpr uint16_t SSB_TONE_STEP = 0x17C2;
 static constexpr uint16_t SSB_TONE = 0x17C3;
 static constexpr uint16_t SSB_GAIN_HOLD = 0x17C5;
 static constexpr uint16_t SSB_TONE_FILTER = 0x17C6;
 static constexpr uint16_t SSB_FOLLOW_CARRIER = 0x17C7;
+
+static constexpr uint16_t AM_PHASE = 0x050F;
+static constexpr uint16_t AM_LEVEL = 0x0526;
+static constexpr uint16_t AM_LEVEL_SCALE = 0x0538;
 #endif
+
+/* What follows after the mode and the width of FM_Set_Bandwidth */
+static constexpr uint8_t FM_BANDWIDTH_REST_LEN = 5;
+static constexpr uint16_t FM_BANDWIDTH_REST[] PROGMEM =
+{
+    100 * 8,  /* Control sensitivity */
+    100 * 8,  /* Low level sensitivity */
+    56 * 10,  /* Minimum bandwidth */
+    236 * 10, /* Nominal bandwidth */
+    300       /* Control attack */
+};
+
+/* The 32 bits of delay() take more space */
+static void __attribute__((noinline))
+waitMs(uint8_t time)
+{
+    delay(time);
+}
 
 void
 TEF668X::setup()
@@ -95,29 +119,31 @@ TEF668X::start()
     this->mode = MODE_NONE;
     this->variant = VARIANT_FM;
     this->demod = DEMOD_AM;
+    this->quiet = false;
+    this->cut = 0;
     return this->boot();
 }
 
 bool
 TEF668X::boot()
 {
-    delay(5);
+    waitMs(5);
 
     if (this->readState() == STATE_BOOT)
     {
         i2c.writeConfig(LITHIO_START);
-        delay(50);
+        waitMs(50);
     }
 
     this->readVersion();
 
     i2c.writeConfig(LITHIO_RESET);
-    delay(5);
+    waitMs(5);
 
     this->patch();
 
     i2c.writeConfig(LITHIO_START);
-    delay(50);
+    waitMs(50);
 
     if (this->readState() == STATE_IDLE)
     {
@@ -137,7 +163,7 @@ TEF668X::boot()
                   (uint16_t)0x0000);
 
         i2c.write(MODULE_APPL, APPL_Activate, 1, 0x0001);
-        delay(100);
+        waitMs(100);
     }
 
     if (this->readState() >= STATE_ACTIVE)
@@ -146,7 +172,7 @@ TEF668X::boot()
         i2c.writeConfig(this->fmsi ? LITHIO_CONFIG_FMSI : LITHIO_CONFIG_STEREO);
 
         i2c.write(MODULE_APPL, APPL_Set_OperationMode, 1, 0);
-        delay(32);
+        waitMs(32);
 
         /* The delay of 16 ms seems to be sufifcent for 6687/V205, but
            longer delay can improve compability with untested versions. */
@@ -248,6 +274,14 @@ TEF668X::loop()
         this->timerTone.process(Timer::Continous))
     {
         this->followCarrier();
+    }
+
+    if (this->quiet &&
+        this->mode == MODE_AM &&
+        this->demod != DEMOD_NFM &&
+        this->timerQuiet.process(Timer::Continous))
+    {
+        this->updateQuiet();
     }
 
     if (this->timerMute.process(Timer::Oneshot))
@@ -503,7 +537,7 @@ TEF668X::setVariant(Variant value)
 
     const bool raw = this->rdsRaw;
     i2c.write(MODULE_AUDIO, AUDIO_Set_Mute, 1, 1);
-    delay(5);
+    waitMs(5);
 
 #if defined(ARDUINO_ARCH_STM32) && AUDIO_I2S_ENABLED
     /* The restart stops the I2S clocks, the receiver only finds
@@ -512,6 +546,7 @@ TEF668X::setVariant(Variant value)
 #endif
 
     this->variant = value;
+    this->floorLevel = 0;
     if (this->boot() ||
         this->boot())
     {
@@ -544,6 +579,10 @@ TEF668X::writeDemod()
         i2c.writeMemory(i, 0);
     }
     i2c.writeMemory(SSB_GAIN_HOLD, 24000); /* 0.6 s */
+    if (this->floorLevel)
+    {
+        this->writeFloor();
+    }
     i2c.writeMemory(SSB_FOLLOW_CARRIER, (this->demod == DEMOD_SAM));
 
     /* CW sends the tone, SAM corrects the frequency */
@@ -564,7 +603,7 @@ TEF668X::writeDemod()
 void
 TEF668X::writeSettings()
 {
-    delay(this->settleTime);
+    waitMs(this->settleTime);
 
     if (this->variant == VARIANT_FM)
     {
@@ -693,6 +732,7 @@ TEF668X::setDemod(Demod value)
 
     this->demod = value;
     this->fine = 0;
+    this->setCut(0);
 
     if (this->mode == MODE_AM)
     {
@@ -703,7 +743,6 @@ TEF668X::setDemod(Demod value)
         }
 
         this->tuneAM(TUNE_DEFAULT);
-        this->bandwidth = this->widthsAM[this->getKind()];
         this->qualityDelay = 32;
     }
 
@@ -834,6 +873,211 @@ TEF668X::tuneAM(TuneFlags flags,
     {
         this->writeSettings();
     }
+
+    this->bandwidth = this->widthsAM[this->getKind()];
+    this->resetQuiet();
+}
+
+/* Less noise without a station, after updateLevel() of TEF6686_ESP32 v3.0.0 by
+   PE5PVB, without floating point. AM is always equally loud, so the volume goes
+   down up to 12 dB when there is no carrier. For SSB the gain control gets a
+   lowest level of 5 times the noise */
+bool
+TEF668X::setQuiet(bool value)
+{
+#if TUNER_TEF668X_PATCH_V205
+    if (!this->unlocked)
+    {
+        return !value;
+    }
+
+    this->quiet = value;
+    this->resetQuiet();
+
+    if (!value)
+    {
+        this->setCut(0);
+        if (this->floorLevel)
+        {
+            this->floorLevel = 0;
+            this->writeFloor();
+        }
+    }
+    return true;
+#else
+    return !value;
+#endif
+}
+
+void
+TEF668X::resetQuiet()
+{
+    this->turns[0] = 0;
+    this->turns[1] = 0;
+    this->quietTicks = 0;
+    this->quietCount = 0;
+    this->quietHold = 0;
+    this->levelAverage = 0;
+    this->noiseNow = 0;
+    this->noiseBefore = 0;
+    this->timerQuiet.set(10);
+}
+
+/* In 0.1 dB */
+void
+TEF668X::setCut(uint8_t value)
+{
+    if (this->cut != value)
+    {
+        this->cut = value;
+        this->setVolume(this->volume);
+    }
+}
+
+void
+TEF668X::writeFloor()
+{
+#if TUNER_TEF668X_PATCH_V205
+    uint32_t value = this->floorLevel;
+    uint8_t shift = 12;
+    while (shift > 0 && value > 16383)
+    {
+        value >>= 1;
+        shift--;
+    }
+
+    i2c.writeMemory(SSB_FLOOR_SHIFT, shift);
+    i2c.writeMemory(SSB_FLOOR, (uint16_t)min(value, (uint32_t)16383));
+#endif
+}
+
+void
+TEF668X::updateQuiet()
+{
+#if TUNER_TEF668X_PATCH_V205
+    /* Between two reads the phase always turns by the same angle with
+       a carrier, and by a random one with noise */
+    uint16_t before = 0;
+    uint16_t now = 0;
+    i2c.readMemory(MEMORY_Read, AM_PHASE, 1, &before);
+    delayMicroseconds(250);
+    i2c.readMemory(MEMORY_Read, AM_PHASE, 1, &now);
+
+    /* The average sine and cosine of that angle, a parabola is
+       close enough. 4096 when all of them are the same */
+    uint8_t angle = (uint16_t)(now - before) >> 8;
+    for (uint8_t i = 0; i < 2; i++)
+    {
+        const int16_t part = (int8_t)angle;
+        this->turns[i] += part * (128 - abs(part)) / 32 - this->turns[i] / 32;
+        angle += 64;
+    }
+
+    /* The rest 10 times a second */
+    if (++this->quietTicks < 10)
+    {
+        return;
+    }
+    this->quietTicks = 0;
+
+    constexpr int16_t half = 2048;
+    const int16_t x = abs(this->turns[0]);
+    const int16_t y = abs(this->turns[1]);
+    const int16_t carrier = max(x, y) + min(x, y) * 3 / 8;
+    const bool station = (carrier > half);
+
+    if (this->demod == DEMOD_AM)
+    {
+        if (this->quietCount < 3)
+        {
+            this->quietCount++;
+            return;
+        }
+
+        /* A weak station stays open for 2 seconds */
+        if (station)
+        {
+            this->quietHold = 20;
+        }
+        else if (this->quietHold)
+        {
+            this->quietHold--;
+        }
+
+        const int wanted = (this->quietHold ? 0 : min((half - carrier) * 15 / 128, 120));
+        const int last = this->cut;
+        this->setCut(wanted > last ? min(wanted, last + 15) : max(wanted, last - 40));
+        return;
+    }
+
+    uint16_t level = 0;
+    uint16_t scale = 0;
+    i2c.readMemory(MEMORY_Read, AM_LEVEL, 1, &level);
+    i2c.readMemory(MEMORY_Read, AM_LEVEL_SCALE, 1, &scale);
+    if (scale > 15)
+    {
+        return;
+    }
+
+    /* 4096 is 1 */
+    const uint32_t strength = ((uint32_t)level << 12) >> scale;
+    if (this->levelAverage == 0)
+    {
+        this->levelAverage = strength;
+    }
+    else
+    {
+        this->levelAverage += (int32_t)(strength - this->levelAverage) / 16 * 5;
+    }
+
+    if (this->quietCount < 5)
+    {
+        this->quietCount++;
+        return;
+    }
+
+    if (station)
+    {
+        return;
+    }
+
+    /* The noise is the lowest level of the last 3 to 6 seconds */
+    if (this->noiseNow == 0 ||
+        this->levelAverage < this->noiseNow)
+    {
+        this->noiseNow = this->levelAverage;
+    }
+
+    if (++this->quietCount >= 35)
+    {
+        this->quietCount = 5;
+        this->noiseBefore = this->noiseNow;
+        this->noiseNow = this->levelAverage;
+    }
+
+    uint32_t noise = this->noiseNow;
+    if (this->noiseBefore != 0 &&
+        this->noiseBefore < noise)
+    {
+        noise = this->noiseBefore;
+    }
+
+    const uint32_t wanted = noise * 5;
+    if (this->noiseBefore == 0 &&
+        wanted >= this->floorLevel)
+    {
+        /* Too early, it can still be a station */
+        return;
+    }
+
+    const uint32_t margin = this->floorLevel / 8;
+    if (wanted > this->floorLevel + margin ||
+        wanted < this->floorLevel - margin)
+    {
+        this->floorLevel = wanted;
+        this->writeFloor();
+    }
+#endif
 }
 
 /* SAM: the patch turns the phase after the carrier, which holds it up to about
@@ -927,6 +1171,7 @@ TEF668X::setMode(Mode value)
     {
         case MODE_FM:
         {
+            this->setCut(0);
             const bool restarted = this->setVariant(VARIANT_FM);
 #if TUNER_TEF668X_PATCH_V205
             if (!restarted &&
@@ -964,7 +1209,6 @@ TEF668X::setMode(Mode value)
                 this->frequency = constrain(this->frequency, this->minHfFreq, this->maxHfFreq);
             }
             this->tuneAM(TUNE_DEFAULT);
-            this->bandwidth = this->widthsAM[this->getKind()];
             break;
 
         default:
@@ -973,7 +1217,7 @@ TEF668X::setMode(Mode value)
 
     if (this->mode == MODE_NONE)
     {
-        delay(this->settleTime);
+        waitMs(this->settleTime);
     }
 
     this->mode = value;
@@ -1023,7 +1267,6 @@ TEF668X::setFrequencyAM(uint32_t  value,
     }
 
     this->tuneAM(flags);
-    this->bandwidth = this->widthsAM[this->getKind()];
     this->qualityDelay = (flags & TUNE_SEEK) ? SEEK_QUALITY_DELAY : 2;
 }
 
@@ -1114,20 +1357,12 @@ TEF668X::writeBandwidthFM()
 {
     const uint16_t width = this->widthFM;
     const uint16_t mode = (width == 0 ? 1 : 0);
-    const uint16_t controlSensitivity = 100;
-    const uint16_t lowLevelSensitivity = 100;
-    const uint16_t minBandwidth = 56;
-    const uint16_t nominalBandwidth = 236;
-    const uint16_t controlAttack = 300;
+    constexpr uint16_t minBandwidth = 56;
 
-    i2c.write(MODULE_FM, FM_Set_Bandwidth, 7,
-              mode,
-              (width < minBandwidth ? minBandwidth : width) * 10,
-              controlSensitivity * 8,
-              lowLevelSensitivity * 8,
-              minBandwidth * 10,
-              nominalBandwidth * 10,
-              controlAttack);
+    i2c.writeRest(MODULE_FM, FM_Set_Bandwidth,
+                  mode,
+                  (width < minBandwidth ? minBandwidth : width) * 10,
+                  FM_BANDWIDTH_REST, FM_BANDWIDTH_REST_LEN);
 
 #if TUNER_TEF668X_PATCH_V205
     uint8_t id = 0;
@@ -1139,7 +1374,7 @@ TEF668X::writeBandwidthFM()
 
     /* The chip selects 56 kHz a moment after the command,
        then the own filter is not in use and can be changed */
-    delay(10);
+    waitMs(10);
     uint16_t address = FM_FILTERS + 30 * FM_FILTER_FREE;
     i2c.writeMemory(address, 0);
     for (uint8_t i = 0; i < LITHIO_FILTER_FM_TAPS; i++)
@@ -1151,7 +1386,7 @@ TEF668X::writeBandwidthFM()
     {
         i2c.writeMemory(FM_FILTER_WANTED, FM_FILTER_FREE); /* For the next tuning */
         i2c.writeMemory(FM_FILTER_USED, FM_FILTER_FREE);
-        delay(3);
+        waitMs(3);
     }
 #endif
 }
@@ -1211,18 +1446,19 @@ bool
 TEF668X::setAlignment(uint32_t value)
 {
     /* 6 dB steps, max attenuation is 36 dB */
-    value = ((value + 3) / 6) * 6;
-    const uint32_t limit = 36;
-    this->alignment = min(value, limit);
+    constexpr uint8_t limit = 36;
+    value += 3;
+    const uint8_t level = (value >= limit ? limit : (uint8_t)value / 6 * 6);
+    this->alignment = level;
 
     if (this->mode == MODE_FM)
     {
-        i2c.write(MODULE_FM, FM_Set_Antenna, 2, (uint16_t)this->alignment * 10, 420);
+        i2c.write(MODULE_FM, FM_Set_Antenna, 2, (uint16_t)level * 10, 420);
         return true;
     }
     else if (this->mode == MODE_AM)
     {
-        i2c.write(MODULE_AM, AM_Set_Antenna, 1, (uint16_t)this->alignment * 10);
+        i2c.write(MODULE_AM, AM_Set_Antenna, 1, (uint16_t)level * 10);
         return true;
     }
 
@@ -1240,7 +1476,7 @@ TEF668X::setVolume(uint8_t value)
         constexpr int16_t gain =
             static_cast<int16_t>(TUNER_TEF668X_VOLUME_GAIN * 10.0f +
                                 (TUNER_TEF668X_VOLUME_GAIN >= 0 ? 0.5f : -0.5f));
-        volume += gain;
+        volume = max(volume + gain - this->cut, -600);
     }
 
     i2c.write(MODULE_AUDIO, AUDIO_Set_Volume, 1, volume);
@@ -1254,17 +1490,11 @@ TEF668X::setOutputMode(OutputMode value)
     switch (value)
     {
         case OUTPUT_MODE_STEREO:
-#if TUNER_TEF668X_DAC_CONF == false
-            i2c.write(MODULE_FM, FM_Set_Specials, 1, 0);
-#endif
-            i2c.write(MODULE_FM, FM_Set_Stereo_Min, 2, 0, 400);
-            return true;
-
         case OUTPUT_MODE_MONO:
 #if TUNER_TEF668X_DAC_CONF == false
             i2c.write(MODULE_FM, FM_Set_Specials, 1, 0);
 #endif
-            i2c.write(MODULE_FM, FM_Set_Stereo_Min, 2, 2, 400);
+            i2c.write(MODULE_FM, FM_Set_Stereo_Min, 2, (value == OUTPUT_MODE_MONO ? 2 : 0), 400);
             return true;
 
         case OUTPUT_MODE_MPX:
@@ -1584,11 +1814,8 @@ TEF668X::readRds()
     }
 
     const uint8_t errors = (uint8_t)(data.errors >> 8);
-    this->piBuffer.add(data.blockA, errors & B11000000);
-    this->rdsBuffer.set(RdsGroupBuffer::BLOCK_A, data.blockA, (errors & B11000000) >> 6);
-    this->rdsBuffer.set(RdsGroupBuffer::BLOCK_B, data.blockB, (errors & B110000) >> 4);
-    this->rdsBuffer.set(RdsGroupBuffer::BLOCK_C, data.blockC, (errors & B1100) >> 2);
-    this->rdsBuffer.set(RdsGroupBuffer::BLOCK_D, data.blockD, (errors & B11));
+    this->piBuffer.add(data.blocks[0], errors & B11000000);
+    this->rdsBuffer.set(data.blocks, errors);
 }
 
 bool
@@ -1697,7 +1924,7 @@ TEF668X::unlock(uint16_t codeHigh,
                 uint16_t codeLow)
 {
     i2c.write(MODULE_APPL, APPL_Unlock, 2, codeHigh, codeLow);
-    delay(4);
+    waitMs(4);
 }
 
 void
@@ -1714,10 +1941,10 @@ TEF668X::unlockMemory()
     this->unlock(0x36C9, 0xAF64);
     this->unlock(0xA1EC, 0x50F6);
     i2c.write(MODULE_MEMORY, MEMORY_Set_Type, 2, 0, 3);
-    delay(4);
+    waitMs(4);
     this->unlock(0x57B2, 0x2BD9);
     this->unlock(0x36C9, 0xAF64);
-    delay(5);
+    waitMs(5);
 
     for (uint8_t i = 0; i < sizeof(LITHIO_START_VALUES_V205) / sizeof(uint16_t); i++)
     {

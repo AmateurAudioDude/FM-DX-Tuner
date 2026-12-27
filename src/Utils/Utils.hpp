@@ -23,7 +23,7 @@ public:
     static void serialHex8(uint8_t value);
     static void serialHex16(uint16_t value);
     static void serialHexPi(uint16_t value, uint8_t error);
-    static void serialDecimal(int16_t value, uint8_t precision);
+    static void serialDecimal(int16_t value); /* In 0.01 */
 
     /* A letter, a number and the end of the line */
     static void serialValue(char name, uint32_t value);

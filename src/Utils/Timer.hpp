@@ -22,7 +22,8 @@
 class Timer
 {
 public:
-    typedef unsigned long Interval;
+    /* In ms, up to 65 seconds */
+    typedef uint16_t Interval;
 
     enum Mode : bool
     {

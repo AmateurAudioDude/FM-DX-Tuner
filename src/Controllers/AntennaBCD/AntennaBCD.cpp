@@ -18,13 +18,48 @@
 #include "AntennaBCD.hpp"
 #include "../../Utils/Utils.hpp"
 
+#if defined(__AVR_ATmega328P__) || defined(__AVR_ATmega168__)
+/* For pinMode() and digitalWrite(), which take a lot of space */
+static void
+writePin(uint8_t pin,
+         uint8_t state)
+{
+    volatile uint8_t *port = &PORTD;
+    if (pin >= 14)
+    {
+        port = &PORTC;
+        pin -= 14;
+    }
+    else if (pin >= 8)
+    {
+        port = &PORTB;
+        pin -= 8;
+    }
+
+    const uint8_t mask = 1 << pin;
+    *(port - 1) |= mask; /* DDRx, output */
+    if (state)
+    {
+        *port |= mask;
+    }
+    else
+    {
+        *port &= ~mask;
+    }
+}
+#else
+#define writePin digitalWrite
+#endif
+
 void
 AntennaBCD::setup()
 {
     for (uint8_t i = 0; i < sizeof(this->pins); i++)
     {
+#ifdef writePin
         pinMode(this->pins[i], OUTPUT);
-        digitalWrite(this->pins[i], 0);
+#endif
+        writePin(this->pins[i], 0);
     }
 }
 
@@ -74,7 +109,7 @@ AntennaBCD::cbRequest(Controller *instance,
     for (int8_t i = sizeof(AntennaBCD::pins) - 1; i >= 0; i--)
     {
         const uint8_t state = value & 1;
-        digitalWrite(antenna->pins[i], state);
+        writePin(antenna->pins[i], state);
         value >>= 1;
     }
 

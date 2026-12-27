@@ -222,10 +222,7 @@ struct QualityData
 struct RdsData
 {
     uint16_t status;
-    uint16_t blockA;
-    uint16_t blockB;
-    uint16_t blockC;
-    uint16_t blockD;
+    uint16_t blocks[4];
     uint16_t errors;
 };
 

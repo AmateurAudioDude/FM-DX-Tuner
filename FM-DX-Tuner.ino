@@ -29,7 +29,7 @@
 #include "src/Comm.hpp"
 #include "Config.hpp"
 
-Dispatcher dispatcher(Comm);
+Dispatcher dispatcher;
 
 #if BUTTON_ENABLED
 void cbButton(uint8_t  state,

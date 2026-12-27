@@ -15,7 +15,6 @@
  */
 
 #include <Arduino.h>
-#include <stdarg.h>
 #include "I2cTef668x.hpp"
 #include "Lithio.hpp"
 
@@ -82,26 +81,6 @@ I2cTef668x::receive(uint8_t   length,
 }
 
 void
-I2cTef668x::write(uint8_t module,
-                  uint8_t command,
-                  uint8_t length,
-                  ...)
-{
-    va_list args;
-    va_start(args, length);
-
-    this->startCommand(module, command);
-
-    for (uint8_t i = 0; i < length; i++)
-    {
-        this->writeValue(va_arg(args, int));
-    }
-
-    this->busStop();
-    va_end(args);
-}
-
-void
 I2cTef668x::writeOne(uint8_t  module,
                      uint8_t  command,
                      uint16_t value)
@@ -124,6 +103,40 @@ I2cTef668x::writeTwo(uint8_t  module,
 }
 
 void
+I2cTef668x::writeThree(uint8_t  module,
+                       uint8_t  command,
+                       uint16_t value,
+                       uint16_t value2,
+                       uint16_t value3)
+{
+    this->startCommand(module, command);
+    this->writeValue(value);
+    this->writeValue(value2);
+    this->writeValue(value3);
+    this->busStop();
+}
+
+void
+I2cTef668x::writeRest(uint8_t         module,
+                      uint8_t         command,
+                      uint16_t        value,
+                      uint16_t        value2,
+                      const uint16_t *rest,
+                      uint8_t         restLength)
+{
+    this->startCommand(module, command);
+    this->writeValue(value);
+    this->writeValue(value2);
+
+    while (restLength--)
+    {
+        this->writeValue(pgm_read_word(rest++));
+    }
+
+    this->busStop();
+}
+
+void
 I2cTef668x::readMemory(uint8_t   command,
                        uint16_t  address,
                        uint8_t   length,
@@ -137,11 +150,7 @@ void
 I2cTef668x::writeMemory(uint16_t address,
                         uint16_t value)
 {
-    this->startCommand(MODULE_MEMORY, MEMORY_Write);
-    this->writeValue(0);
-    this->writeValue(address);
-    this->writeValue(value);
-    this->busStop();
+    this->writeThree(MODULE_MEMORY, MEMORY_Write, 0, address, value);
 }
 
 void

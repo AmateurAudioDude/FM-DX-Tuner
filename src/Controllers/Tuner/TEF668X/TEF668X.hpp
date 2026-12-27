@@ -18,6 +18,7 @@
 #define FMDX_TUNER_TEF668X_H
 
 #include "../TunerDriver.hpp"
+#include "../RdsGroup.hpp"
 #include "../../../Utils/RingBuffer.hpp"
 #include "../../../Utils/Timer.hpp"
 #include "../../../../Config.hpp"
@@ -55,6 +56,7 @@ public:
     bool getMpx(uint16_t *status);
     void getMpxSamples(uint8_t index, uint16_t *samples);
     bool getTone(uint16_t *tone);
+    bool setQuiet(bool value);
 
     bool getQuality();
     int16_t getQualityRssi(QualityMode mode);
@@ -67,6 +69,8 @@ public:
     bool getSquelch();
     int16_t getQualityNoise(QualityMode mode);
     int16_t getQualityCoChannel(QualityMode mode);
+
+    RdsGroup rdsBuffer;
 
 private:
     /* The chip holds one of these patches at a time,
@@ -92,6 +96,10 @@ private:
     bool isFrequencyAM(uint32_t value);
     void tuneAM(TuneFlags flags, bool fineOnly = false);
     void followCarrier();
+    void resetQuiet();
+    void updateQuiet();
+    void setCut(uint8_t value);
+    void writeFloor();
 
     bool boot();
     bool setVariant(Variant value);
@@ -141,6 +149,18 @@ private:
     int16_t trim = 0;
     uint8_t toneCount = 0;
 
+    /* Less noise without a station, see updateQuiet() */
+    bool quiet = false;
+    uint8_t cut = 0;         /* What AM is softer now, 0.1 dB */
+    uint8_t quietTicks = 0;
+    uint8_t quietCount = 0;
+    uint8_t quietHold = 0;
+    int16_t turns[2] = {0, 0};
+    uint32_t levelAverage = 0; /* SSB, for all of these 4096 is 1 */
+    uint32_t noiseNow = 0;
+    uint32_t noiseBefore = 0;
+    uint32_t floorLevel = 0;   /* What the gain control has */
+
     /* The width in both AM filters that can be changed
        [0.1 kHz], and the one that was used last */
     uint8_t filters[2] = {30, 40};
@@ -177,7 +197,7 @@ private:
     static constexpr Timer::Interval qualityInterval = (TUNER_I2C_CLOCK >= 200000L) ? 2 : 4;
     RingBuffer<int16_t, int32_t, 100 / qualityInterval> rssi;
     RingBuffer<uint16_t, uint32_t, 300 / qualityInterval> cci;
-    RingBuffer<uint16_t, uint16_t, 300 / qualityInterval> bw;
+    RingBuffer<uint16_t, uint32_t, 300 / qualityInterval> bw;
 
     /* Latest raw quality values for the autosquelch decision (getSquelch).
        Initialised so the squelch stays closed until a valid sample arrives. */
@@ -196,6 +216,7 @@ private:
     Timer timerMute;
     Timer timerUnmute;
     Timer timerTone;
+    Timer timerQuiet;
 };
 
 #endif

@@ -17,6 +17,8 @@
 #ifndef FMDX_TUNER_PROTOCOL_H
 #define FMDX_TUNER_PROTOCOL_H
 
+#include <stdint.h>
+
 #define FMDX_TUNER_PROTOCOL_VERSION_MAJOR 1
 #define FMDX_TUNER_PROTOCOL_VERSION_MINOR 0
 
@@ -50,14 +52,15 @@ enum TunerError
     ERROR_INIT = 2
 };
 
-enum Mode
+/* With a type of 8 bits, else these are 16 bits on AVR and take more space */
+enum Mode : int8_t
 {
     MODE_NONE = -1,
     MODE_FM = 0,
     MODE_AM = 1
 };
 
-enum Demod
+enum Demod : uint8_t
 {
     DEMOD_AM = 0,
     DEMOD_USB = 1,
@@ -67,7 +70,7 @@ enum Demod
     DEMOD_CW = 5
 };
 
-enum SquelchMode
+enum SquelchMode : uint8_t
 {
     SQUELCH_NONE = 0,
     SQUELCH_RSSI = 1,

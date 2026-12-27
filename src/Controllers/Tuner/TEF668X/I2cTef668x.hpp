@@ -25,9 +25,8 @@ public:
     I2cTef668x(uint8_t address) : I2cDriver(address) {};
     
     void read(uint8_t module, uint8_t command, uint8_t length, uint16_t *bufferOut);
-    void write(uint8_t module, uint8_t command, uint8_t length, ...);
 
-    /* One or two values, this takes much less space than variable arguments */
+    /* One to three values, this takes much less space than variable arguments */
     void write(uint8_t module, uint8_t command, uint8_t length, uint16_t value)
     {
         (void)length;
@@ -38,9 +37,17 @@ public:
         (void)length;
         this->writeTwo(module, command, value, value2);
     }
+    void write(uint8_t module, uint8_t command, uint8_t length, uint16_t value, uint16_t value2, uint16_t value3)
+    {
+        (void)length;
+        this->writeThree(module, command, value, value2, value3);
+    }
+
+    /* Two values and the other ones from the flash */
+    void writeRest(uint8_t module, uint8_t command, uint16_t value, uint16_t value2, const uint16_t *rest, uint8_t restLength);
 
     void readMemory(uint8_t command, uint16_t address, uint8_t length, uint16_t *bufferOut);
-    void writeMemory(uint16_t address, uint16_t value);
+    void writeMemory(uint16_t address, uint16_t value) __attribute__((noinline));
     void writePatch(const uint8_t *data, size_t dataLen);
     void writePatchBlock(const uint8_t *data, uint8_t length);
     void writeConfig(const uint8_t *data);
@@ -50,6 +57,7 @@ private:
     void writeValue(uint16_t value);
     void writeOne(uint8_t module, uint8_t command, uint16_t value);
     void writeTwo(uint8_t module, uint8_t command, uint16_t value, uint16_t value2);
+    void writeThree(uint8_t module, uint8_t command, uint16_t value, uint16_t value2, uint16_t value3);
     void receive(uint8_t length, uint16_t *bufferOut);
 };
 

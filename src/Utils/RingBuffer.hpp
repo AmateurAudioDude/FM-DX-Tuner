@@ -78,7 +78,10 @@ public:
     void
     add(Type value)
     {
-        this->pos = static_cast<CountType>(this->pos + 1) % Count;
+        if (++this->pos >= Count)
+        {
+            this->pos = 0;
+        }
         this->data[this->pos] = value;
 
         if (this->fill < Count)

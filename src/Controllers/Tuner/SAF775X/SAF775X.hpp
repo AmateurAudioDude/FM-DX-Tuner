@@ -19,6 +19,7 @@
 
 #include "Dirana3.hpp"
 #include "../TunerDriver.hpp"
+#include "../RdsGroupBuffer.hpp"
 #include "../../../Utils/RingBuffer.hpp"
 #include "../../../Utils/Timer.hpp"
 #include "I2cDirana3.hpp"
@@ -55,6 +56,8 @@ public:
     bool getQualityStereo(QualityMode mode);
     
     const char* getName();
+
+    RdsGroupBuffer rdsBuffer;
 
 private:
     void readQuality();

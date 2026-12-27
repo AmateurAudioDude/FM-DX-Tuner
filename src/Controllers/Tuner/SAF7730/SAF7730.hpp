@@ -18,6 +18,7 @@
 #define FMDX_TUNER_SAF7730_H
 
 #include "../TunerDriver.hpp"
+#include "../RdsGroupBuffer.hpp"
 #include "../../../Utils/Timer.hpp"
 #include "I2cDirana.hpp"
 #include "TEF6730.hpp"
@@ -56,6 +57,8 @@ public:
     bool getQualityStereo(QualityMode mode);
     
     const char* getName();
+
+    RdsGroupBuffer rdsBuffer;
 
 private:
     void readVersion();

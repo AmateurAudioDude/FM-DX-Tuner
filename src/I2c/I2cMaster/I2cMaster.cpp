@@ -19,6 +19,7 @@
  */
 #include "I2cMaster.h"
 #include "TwiMap.h"
+#include "../../../Config.hpp"
 
 #ifdef ARDUINO_ARCH_AVR
 
@@ -156,10 +157,14 @@ TwiMaster::TwiMaster(bool enablePullup) {
   // set bit rate factor
   TWBR = (F_CPU/F_TWI - 16)/2;
   // enable pull-ups if requested
+#if TUNER_AVR_PULLUP
   if (enablePullup) {
     digitalWrite(TWI_SDA_PIN, HIGH);
     digitalWrite(TWI_SCL_PIN, HIGH);
   }
+#else
+  (void)enablePullup;
+#endif
 }
 //------------------------------------------------------------------------------
 /** Read a byte and send Ack if more reads follow else Nak to terminate read.

@@ -23,7 +23,7 @@ Timer::process(Mode mode)
     const Timer::Interval now = millis();
 
     if (!this->enabled ||
-        (now - this->timer) < this->interval)
+        (Timer::Interval)(now - this->timer) < this->interval)
     {
         return false;
     }

@@ -17,6 +17,7 @@
 #include <Arduino.h>
 #include "Dispatcher.hpp"
 #include "../../Controllers/Led/Led.hpp"
+#include "../../Comm.hpp"
 #include "../../Protocol.h"
 #include "../../../Config.hpp"
 
@@ -29,8 +30,8 @@ Dispatcher::setup()
 void
 Dispatcher::hello()
 {
-    this->stream.flush();
-    this->stream.print("\nOK\n");
+    Comm.flush();
+    Comm.print("\nOK\n");
 }
 
 void
@@ -87,12 +88,12 @@ Dispatcher::isRunning()
 bool
 Dispatcher::read()
 {
-    if (!this->stream.available())
+    if (!Comm.available())
     {
         return false;
     }
 
-    buff[buff_pos] = this->stream.read();
+    buff[buff_pos] = Comm.read();
     if(buff[buff_pos] != '\n')
     {
         /* If this command is too long to
@@ -139,9 +140,9 @@ Dispatcher::process()
 
     /*
     if (!ret)
-        this->stream.print("ERROR\n");
+        Comm.print("ERROR\n");
     else
-        this->stream.print("OK\n");
+        Comm.print("OK\n");
     */
     (void)ret;
 }
@@ -167,10 +168,10 @@ bool
 Dispatcher::cbStartup(Controller *instance,
                       const char *args)
 {
-    Dispatcher *dispatcher = (Dispatcher*)instance;
-    (void)args;    
+    (void)instance;
+    (void)args;
 
-    dispatcher->stream.print("\nOK\n");
+    Comm.print("\nOK\n");
     return true;
 }
 

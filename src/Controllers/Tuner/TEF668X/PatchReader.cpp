@@ -21,6 +21,7 @@
 #endif
 
 #include "PatchReader.hpp"
+#include "Lithio_V205_p512.hpp"
 
 uint8_t
 PatchReader::readByte()
@@ -28,11 +29,31 @@ PatchReader::readByte()
     return pgm_read_byte(this->data++);
 }
 
+/* The middle or last part of a word, the ones that
+   come back often are one byte (see pack-patch.js) */
 void
 PatchReader::readPart(uint8_t *part)
 {
-    part[0] = this->readByte();
-    part[1] = this->readByte();
+    const uint8_t code = this->readByte();
+    const uint8_t kind = code & 0xF0;
+    const uint8_t number = code & 0x0F;
+
+    if (kind == 0xB0)
+    {
+        part[0] = 0x60;
+        part[1] = number;
+    }
+    else if (kind == 0xF0 && number != 0x0F)
+    {
+        const uint8_t *common = &LITHIO_PATCH_V205_COMMON[number * 2];
+        part[0] = pgm_read_byte(common);
+        part[1] = pgm_read_byte(common + 1);
+    }
+    else
+    {
+        part[0] = code;
+        part[1] = this->readByte();
+    }
 }
 
 void
@@ -42,10 +63,10 @@ PatchReader::read(uint16_t  wanted,
     if (this->left == 0)
     {
         /* The zeros at the end give index 0, which never comes back */
-        uint8_t header[2];
-        this->readPart(header);
-        this->index = ((uint16_t)header[0] << 2) | (header[1] >> 6);
-        this->left = (header[1] & 0x3F) + 1;
+        const uint8_t high = this->readByte();
+        const uint8_t low = this->readByte();
+        this->index = ((uint16_t)high << 2) | (low >> 6);
+        this->left = (low & 0x3F) + 1;
         this->second = false;
     }
 
@@ -73,7 +94,8 @@ PatchReader::read(uint16_t  wanted,
 
     if (this->codes & 0x80)
     {
-        this->readPart(&word[0]);
+        word[0] = this->readByte();
+        word[1] = this->readByte();
     }
 
     if (this->codes & 0x40)

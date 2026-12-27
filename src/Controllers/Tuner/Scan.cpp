@@ -22,6 +22,32 @@
 #include "../../../Config.hpp"
 #include "../../../ConfigSeek.hpp"
 
+#ifdef ARDUINO_ARCH_AVR
+#include <avr/pgmspace.h>
+#else
+#include <pgmspace.h>
+#endif
+
+/* The zones for seek, which wraps within the one it starts in: the end of
+   the frequencies that belong to it, the lowest and highest frequency of
+   seek itself (all three in 10 kHz for FM and in kHz for AM), the step in kHz */
+static constexpr uint8_t SEEK_ZONE_LENGTH = 4;
+
+static constexpr uint16_t SEEK_ZONES_FM[] PROGMEM =
+{
+    SEEK_LIMIT_OIRT_LOW / 10 - 1, SEEK_LIMIT_VHF_LOW / 10, SEEK_LIMIT_OIRT_LOW / 10, SEEK_STEP_FM,
+    SEEK_LIMIT_OIRT_HIGH / 10, SEEK_LIMIT_OIRT_LOW / 10, SEEK_LIMIT_OIRT_HIGH / 10, SEEK_STEP_OIRT,
+    SEEK_LIMIT_FM_LOW / 10 - 1, SEEK_LIMIT_OIRT_HIGH / 10, SEEK_LIMIT_FM_LOW / 10, SEEK_STEP_FM,
+    0xFFFF, SEEK_LIMIT_FM_LOW / 10, SEEK_LIMIT_FM_HIGH / 10, SEEK_STEP_FM
+};
+
+static constexpr uint16_t SEEK_ZONES_AM[] PROGMEM =
+{
+    SEEK_LIMIT_MW_LOW - 1, SEEK_LIMIT_LW_LOW, SEEK_LIMIT_LW_HIGH, SEEK_AM_LOW_STEP,
+    SEEK_LIMIT_MW_HIGH, SEEK_LIMIT_MW_LOW, SEEK_LIMIT_MW_HIGH, SEEK_AM_LOW_STEP,
+    0xFFFF, SEEK_LIMIT_SW_LOW, SEEK_LIMIT_SW_HIGH, SEEK_STEP_SW
+};
+
 Scan::Scan(TUNER_DRIVER &_driver, Volume &_volume)
     : driver(_driver), volume(_volume)
 {
@@ -220,7 +246,7 @@ Scan::process()
 
     Comm.print(this->driver.getFrequency(), DEC);
     Comm.print('=');
-    Utils::serialDecimal(this->driver.getQualityRssi(mode), 2);
+    Utils::serialDecimal(this->driver.getQualityRssi(mode));
 
     this->next();
 }
@@ -229,37 +255,14 @@ bool
 Scan::startSeek(bool up)
 {
     const uint32_t freq = this->driver.getFrequency();
+    const uint16_t *zone = SEEK_ZONES_AM;
+    uint8_t unit = 1;
 
     switch (this->driver.getMode())
     {
         case MODE_FM:
-            if (freq >= SEEK_LIMIT_OIRT_LOW && freq <= SEEK_LIMIT_OIRT_HIGH)
-            {
-                this->step = SEEK_STEP_OIRT;
-                this->seekLimitLow = SEEK_LIMIT_OIRT_LOW;
-                this->seekLimitHigh = SEEK_LIMIT_OIRT_HIGH;
-            }
-            else if (freq < SEEK_LIMIT_OIRT_LOW)
-            {
-                this->step = SEEK_STEP_FM;
-                this->seekLimitLow = SEEK_LIMIT_VHF_LOW;
-                this->seekLimitHigh = SEEK_LIMIT_OIRT_LOW;
-            }
-            else if (freq < SEEK_LIMIT_FM_LOW)
-            {
-                /* Between OIRT and the official FM band (e.g. 74-87 MHz)
-                   its own self-contained zone, wrapping only within itself,
-                   not bleeding into either neighbour */
-                this->step = SEEK_STEP_FM;
-                this->seekLimitLow = SEEK_LIMIT_OIRT_HIGH;
-                this->seekLimitHigh = SEEK_LIMIT_FM_LOW;
-            }
-            else
-            {
-                this->step = SEEK_STEP_FM;
-                this->seekLimitLow = SEEK_LIMIT_FM_LOW;
-                this->seekLimitHigh = SEEK_LIMIT_FM_HIGH;
-            }
+            zone = SEEK_ZONES_FM;
+            unit = 10;
             break;
 
         case MODE_AM:
@@ -267,30 +270,21 @@ Scan::startSeek(bool up)
             {
                 return false;
             }
-
-            if (freq < SEEK_LIMIT_MW_LOW)
-            {
-                this->step = SEEK_AM_LOW_STEP;
-                this->seekLimitLow = SEEK_LIMIT_LW_LOW;
-                this->seekLimitHigh = SEEK_LIMIT_LW_HIGH;
-            }
-            else if (freq <= SEEK_LIMIT_MW_HIGH)
-            {
-                this->step = SEEK_AM_LOW_STEP;
-                this->seekLimitLow = SEEK_LIMIT_MW_LOW;
-                this->seekLimitHigh = SEEK_LIMIT_MW_HIGH;
-            }
-            else
-            {
-                this->step = SEEK_STEP_SW;
-                this->seekLimitLow = SEEK_LIMIT_SW_LOW;
-                this->seekLimitHigh = SEEK_LIMIT_SW_HIGH;
-            }
             break;
 
         default:
             return false;
     }
+
+    const uint16_t position = freq / unit;
+    while (position > pgm_read_word(zone))
+    {
+        zone += SEEK_ZONE_LENGTH;
+    }
+
+    this->seekLimitLow = (uint32_t)pgm_read_word(zone + 1) * unit;
+    this->seekLimitHigh = (uint32_t)pgm_read_word(zone + 2) * unit;
+    this->step = pgm_read_word(zone + 3);
 
     this->prevFrequency = freq;
     this->prevBandwidth = this->driver.getBandwidth();
