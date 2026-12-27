@@ -29,6 +29,7 @@
 #include "Lithio_V205_p512.hpp"
 #include "PatchReader.hpp"
 #include "../Common/Bandwidth.hpp"
+#include "../../../I2s/I2sDriver.hpp"
 #include "../../../Utils/Utils.hpp"
 #include "../../../../ConfigTEF668X.hpp"
 #include "../../../../ConfigSeek.hpp"
@@ -171,13 +172,18 @@ TEF668X::boot()
             this->unlocked = (check == reader);
         }
 
-        if (this->unlocked &&
-            this->variant == VARIANT_FM)
+        if (this->unlocked)
         {
-            /* Always on, for the peak deviation */
-            i2c.writeMemory(MPX_FRAMES, 0);
-            this->resetMpxPeak();
-            i2c.writeMemory(HOOK_MPX, 0x998E);
+            /* The patch adds this to the frequency */
+            i2c.writeMemory(ADDED_KHZ, 0);
+
+            if (this->variant == VARIANT_FM)
+            {
+                /* Always on, for the peak deviation */
+                i2c.writeMemory(MPX_FRAMES, 0);
+                this->resetMpxPeak();
+                i2c.writeMemory(HOOK_MPX, 0x998E);
+            }
         }
 
         /* The chip starts with the one of 4 kHz */
@@ -499,10 +505,19 @@ TEF668X::setVariant(Variant value)
     i2c.write(MODULE_AUDIO, AUDIO_Set_Mute, 1, 1);
     delay(5);
 
+#if defined(ARDUINO_ARCH_STM32) && AUDIO_I2S_ENABLED
+    /* The restart stops the I2S clocks, the receiver only finds
+       the start of a sample when it is started again after it */
+    I2sDriver_Stop();
+#endif
+
     this->variant = value;
-    if (!this->boot())
+    if (this->boot() ||
+        this->boot())
     {
-        this->boot();
+#if defined(ARDUINO_ARCH_STM32) && AUDIO_I2S_ENABLED
+        I2sDriver_Start();
+#endif
     }
 
     this->setRdsRaw(raw);
@@ -530,7 +545,6 @@ TEF668X::writeDemod()
     }
     i2c.writeMemory(SSB_GAIN_HOLD, 24000); /* 0.6 s */
     i2c.writeMemory(SSB_FOLLOW_CARRIER, (this->demod == DEMOD_SAM));
-    i2c.writeMemory(ADDED_KHZ, 0);
 
     /* CW sends the tone, SAM corrects the frequency */
     this->toneCount = 0;
@@ -799,7 +813,11 @@ TEF668X::tuneAM(TuneFlags flags,
             /* The chip has steps of 10 kHz here, the patch adds the rest in 100 Hz */
             i2c.writeMemory(VHF_REST, (uint16_t)(hz % 10000 / 100));
         }
+    }
 
+    if (this->unlocked)
+    {
+        /* The patch mutes for a shorter time, which needs these */
         i2c.writeMemory(LEVEL_SPEED, 3000);
         i2c.writeMemory(FADE_SPEED, 807);
     }
@@ -910,9 +928,25 @@ TEF668X::setMode(Mode value)
         case MODE_FM:
         {
             const bool restarted = this->setVariant(VARIANT_FM);
+#if TUNER_TEF668X_PATCH_V205
+            if (!restarted &&
+                this->unlocked &&
+                this->mode == MODE_AM)
+            {
+                /* The standard value, see tuneAM() */
+                i2c.writeMemory(LEVEL_SPEED, 655);
+            }
+#endif
             constexpr uint16_t modePreset = 1;
             this->step = 10;
-            this->frequency = constrain(this->frequency, this->minVhfFreq, this->maxVhfFreq);
+            if (this->frequency < this->minVhfFreq)
+            {
+                this->frequency = 65000;
+            }
+            else if (this->frequency > this->maxVhfFreq)
+            {
+                this->frequency = this->maxVhfFreq;
+            }
             i2c.write(MODULE_FM, FM_Tune_To, 2, modePreset, this->frequency / 10);
             if (restarted)
             {
@@ -1596,7 +1630,7 @@ TEF668X::patch()
     if (this->version == 205)
     {
         this->patchV205();
-        this->minVhfFreq = 64000;
+        this->minVhfFreq = 46000;
         return;
     }
 #endif

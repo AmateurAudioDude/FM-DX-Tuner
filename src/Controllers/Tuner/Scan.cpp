@@ -239,6 +239,12 @@ Scan::startSeek(bool up)
                 this->seekLimitLow = SEEK_LIMIT_OIRT_LOW;
                 this->seekLimitHigh = SEEK_LIMIT_OIRT_HIGH;
             }
+            else if (freq < SEEK_LIMIT_OIRT_LOW)
+            {
+                this->step = SEEK_STEP_FM;
+                this->seekLimitLow = SEEK_LIMIT_VHF_LOW;
+                this->seekLimitHigh = SEEK_LIMIT_OIRT_LOW;
+            }
             else if (freq < SEEK_LIMIT_FM_LOW)
             {
                 /* Between OIRT and the official FM band (e.g. 74-87 MHz)

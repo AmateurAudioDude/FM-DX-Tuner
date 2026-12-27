@@ -14,6 +14,9 @@
 #define SEEK_LIMIT_OIRT_LOW  64000
 #define SEEK_LIMIT_OIRT_HIGH 74000
 
+/* From here to SEEK_LIMIT_OIRT_LOW with SEEK_STEP_FM, V205 only */
+#define SEEK_LIMIT_VHF_LOW 46000
+
 /* LW/MW. */
 #define SEEK_AM_LOW_STEP 9
 
