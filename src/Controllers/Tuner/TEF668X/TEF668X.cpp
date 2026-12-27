@@ -54,6 +54,13 @@ static constexpr uint16_t HOOK_DETECTOR = 0x824D;
 
 static constexpr uint16_t FILTER_TAPS = 0x1127;
 static constexpr uint16_t FILTER_WIDTH = 0x116B;
+
+/* 19 FM filters of 30 words, the chip only uses 0 to 15 itself */
+static constexpr uint16_t FM_FILTERS = 0x1209;
+static constexpr uint8_t FM_FILTER_FREE = 17;
+static constexpr uint16_t FM_FILTER_WANTED = 0x0BAF;
+static constexpr uint16_t FM_FILTER_USED = 0x0BC2;
+
 static constexpr uint16_t OSCILLATOR = 0x0D75;
 static constexpr uint16_t LEVEL_SPEED = 0x051F;
 static constexpr uint16_t FADE_SPEED = 0x189E;
@@ -1017,7 +1024,16 @@ TEF668X::setBandwidth(uint32_t value)
 {
     if (this->mode == MODE_FM)
     {
-        this->widthFM = (value == 0 ? 0 : Bandwidth::lookup(LITHIO_BANDWIDTH_FM, value / 1000, NULL));
+        const uint16_t wanted = value / 1000;
+        this->widthFM = (value == 0 ? 0 : Bandwidth::lookup(LITHIO_BANDWIDTH_FM, wanted, NULL));
+#if TUNER_TEF668X_PATCH_V205
+        /* Only when asked for exactly, other low values still give 56 kHz */
+        if (this->unlocked &&
+            Bandwidth::lookup(LITHIO_BANDWIDTH_FM_V205, wanted, NULL) == wanted)
+        {
+            this->widthFM = wanted;
+        }
+#endif
         this->writeBandwidthFM();
         this->bandwidth = (uint32_t)this->widthFM * 1000;
         return true;
@@ -1062,7 +1078,8 @@ TEF668X::setBandwidth(uint32_t value)
 void
 TEF668X::writeBandwidthFM()
 {
-    const uint16_t mode = (this->widthFM == 0 ? 1 : 0);
+    const uint16_t width = this->widthFM;
+    const uint16_t mode = (width == 0 ? 1 : 0);
     const uint16_t controlSensitivity = 100;
     const uint16_t lowLevelSensitivity = 100;
     const uint16_t minBandwidth = 56;
@@ -1071,12 +1088,38 @@ TEF668X::writeBandwidthFM()
 
     i2c.write(MODULE_FM, FM_Set_Bandwidth, 7,
               mode,
-              (mode ? minBandwidth : this->widthFM) * 10,
+              (width < minBandwidth ? minBandwidth : width) * 10,
               controlSensitivity * 8,
               lowLevelSensitivity * 8,
               minBandwidth * 10,
               nominalBandwidth * 10,
               controlAttack);
+
+#if TUNER_TEF668X_PATCH_V205
+    uint8_t id = 0;
+    if (!this->unlocked ||
+        Bandwidth::lookup(LITHIO_BANDWIDTH_FM_V205, width, &id) != width)
+    {
+        return;
+    }
+
+    /* The chip selects 56 kHz a moment after the command,
+       then the own filter is not in use and can be changed */
+    delay(10);
+    uint16_t address = FM_FILTERS + 30 * FM_FILTER_FREE;
+    i2c.writeMemory(address, 0);
+    for (uint8_t i = 0; i < LITHIO_FILTER_FM_TAPS; i++)
+    {
+        i2c.writeMemory(++address, pgm_read_word(&LITHIO_FILTER_FM[id * LITHIO_FILTER_FM_TAPS + i]));
+    }
+
+    for (uint8_t i = 0; i < 3; i++)
+    {
+        i2c.writeMemory(FM_FILTER_WANTED, FM_FILTER_FREE); /* For the next tuning */
+        i2c.writeMemory(FM_FILTER_USED, FM_FILTER_FREE);
+        delay(3);
+    }
+#endif
 }
 
 bool
