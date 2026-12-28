@@ -51,6 +51,11 @@ private:
     /* Before a command, false when a scan is running */
     bool prepare();
 
+    bool tune(uint32_t value);
+
+    /* After a setting that decides which mode belongs to the frequency */
+    void updateMode();
+
     /* Callbacks for dispatcher */
     static bool cbCancel(Controller *instance, const char *args);
     static bool cbMode(Controller *instance, const char *args);

@@ -147,6 +147,7 @@ Scan::start()
         
     this->volume.mute();
     this->driver.setFrequency(this->from, TunerDriver::TUNE_SCAN);
+    this->modeBandwidth = this->driver.getBandwidth();
     this->driver.setBandwidth(this->bandwidth);
     this->driver.resetQuality();
     
@@ -163,6 +164,13 @@ Scan::stop()
     if (this->state == None)
     {
         return;
+    }
+
+    if (this->state == Sample &&
+        this->modeBandwidth != this->prevBandwidth)
+    {
+        /* FM and AM both have their own */
+        this->driver.setBandwidth(this->modeBandwidth);
     }
 
     this->driver.setFrequency(this->prevFrequency, TunerDriver::TUNE_DEFAULT);
@@ -285,6 +293,14 @@ Scan::startSeek(bool up)
     this->seekLimitLow = (uint32_t)pgm_read_word(zone + 1) * unit;
     this->seekLimitHigh = (uint32_t)pgm_read_word(zone + 2) * unit;
     this->step = pgm_read_word(zone + 3);
+
+    /* Below this the station would be in another mode than FM */
+    const uint32_t lowEnd = this->driver.getLowEnd();
+    if (unit != 1 &&
+        this->seekLimitLow < lowEnd)
+    {
+        this->seekLimitLow = lowEnd;
+    }
 
     this->prevFrequency = freq;
     this->prevBandwidth = this->driver.getBandwidth();

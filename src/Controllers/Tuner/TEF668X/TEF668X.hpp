@@ -57,6 +57,10 @@ public:
     void getMpxSamples(uint8_t index, uint16_t *samples);
     bool getTone(uint16_t *tone);
     bool setQuiet(bool value);
+    bool setLowDemod(bool value);
+    void setLowEnd(int16_t value);
+    uint32_t getLowEnd() { return (this->lowDemod ? this->endLowFreq : 0); }
+    bool isInOtherMode();
 
     bool getQuality();
     int16_t getQualityRssi(QualityMode mode);
@@ -79,7 +83,7 @@ private:
     {
         VARIANT_FM = 0, /* Broadcast FM and AM */
         VARIANT_HF = 1, /* AM, SAM, SSB, CW and narrow FM up to 32 MHz */
-        VARIANT_VHF = 2 /* The same from 108 MHz */
+        VARIANT_VHF = 2 /* The same from 108 MHz, and from 46 MHz to endLowFreq */
     };
 
     /* What has its own bandwidth in AM mode */
@@ -188,6 +192,10 @@ private:
     static constexpr uint32_t minWideFreq = 10;
     static constexpr uint32_t maxWideFreq = 32760;
     static constexpr uint32_t maxVhfWideFreq = 327100;
+
+    /* From minVhfFreq to here, FM or with lowDemod the mode of setDemod() */
+    uint32_t endLowFreq = 76000;
+    bool lowDemod = false;
 
     /* From here the spectrum is upside down, in Hz */
     static constexpr int32_t mixerChange = 2300000;

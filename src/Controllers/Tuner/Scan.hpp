@@ -77,6 +77,7 @@ private:
     /* Private data */
     uint32_t prevFrequency;
     uint32_t prevBandwidth;
+    uint32_t modeBandwidth; /* Of the mode that the scan uses */
     uint32_t current;
     State state;
     bool seekUp;

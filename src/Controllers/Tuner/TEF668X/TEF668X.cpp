@@ -119,6 +119,7 @@ TEF668X::start()
     this->mode = MODE_NONE;
     this->variant = VARIANT_FM;
     this->demod = DEMOD_AM;
+    this->lowDemod = false;
     this->quiet = false;
     this->cut = 0;
     return this->boot();
@@ -777,17 +778,43 @@ TEF668X::isFrequencyAM(uint32_t value)
     if (this->unlocked)
     {
         return (value >= this->minWideFreq && value <= this->maxWideFreq) ||
-               (value > this->maxVhfFreq && value <= this->maxVhfWideFreq);
+               (value > this->maxVhfFreq && value <= this->maxVhfWideFreq) ||
+               (this->lowDemod && value >= this->minVhfFreq && value < this->endLowFreq);
     }
 
     return (value >= this->minHfFreq && value <= this->maxHfFreq);
+}
+
+bool
+TEF668X::setLowDemod(bool value)
+{
+    if (value && !this->unlocked)
+    {
+        return false;
+    }
+
+    this->lowDemod = value;
+    return true;
+}
+
+void
+TEF668X::setLowEnd(int16_t value)
+{
+    this->endLowFreq = (uint32_t)value * 100;
+}
+
+/* After setLowDemod() or setLowEnd(), when the frequency has to be set again */
+bool
+TEF668X::isInOtherMode()
+{
+    return (this->mode == MODE_AM) != this->isFrequencyAM(this->frequency);
 }
 
 void
 TEF668X::tuneAM(TuneFlags flags,
                 bool      fineOnly)
 {
-    const bool vhf = (this->frequency > this->maxVhfFreq);
+    const bool vhf = (this->frequency > this->maxWideFreq);
     const bool wide = (this->demod != DEMOD_AM ||
                        this->variant == VARIANT_HF ||
                        this->frequency < this->minHfFreq ||
@@ -1274,12 +1301,15 @@ bool
 TEF668X::setFrequency(uint32_t  value,
                       TuneFlags flags)
 {
+    /* A scan always uses FM where that is possible */
+    const bool am = this->isFrequencyAM(value);
     if (value >= this->minVhfFreq &&
-        value <= this->maxVhfFreq)
+        value <= this->maxVhfFreq &&
+        (!am || (flags & TUNE_SCAN)))
     {
         this->setFrequencyFM(value, flags);
     }
-    else if (this->isFrequencyAM(value))
+    else if (am)
     {
         this->setFrequencyAM(value, flags);
     }

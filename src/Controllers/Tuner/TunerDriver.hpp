@@ -55,6 +55,10 @@ public:
     void getMpxSamples(uint8_t index, uint16_t *samples) { (void)index; (void)samples; }
     bool getTone(uint16_t *tone) { (void)tone; return false; }
     bool setQuiet(bool value) { return !value; }
+    bool setLowDemod(bool value) { return !value; }
+    void setLowEnd(int16_t value) { (void)value; }
+    uint32_t getLowEnd() { return 0; }
+    bool isInOtherMode() { return false; }
     bool getSquelch() { return true; }
     int16_t getQualityNoise(QualityMode mode) { (void)mode; return -1; }
     int16_t getQualityCoChannel(QualityMode mode) { (void)mode; return -1; }
