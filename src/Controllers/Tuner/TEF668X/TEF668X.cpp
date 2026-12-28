@@ -658,17 +658,24 @@ TEF668X::writeSettingsAM()
     const bool am = (kind == KIND_AM &&
                      (this->variant == VARIANT_FM || this->demod == DEMOD_AM));
 
-    /* SSB needs the filter of 3 kHz to remove the other
-       sideband, the width is a filter in the sound */
+    /* SSB has a filter of 1.8 or 3 kHz, which also removes the
+       other sideband. The rest is a filter in the sound */
+    uint8_t filter = width / 100;
     uint16_t highcut = 6000;
     uint16_t highcutLimit = 8000;
     if (ssb)
     {
+        filter = 30;
         highcut = (width <= 1500 ? 1350 : (width <= 2100 ? 1650 : 2200));
         highcutLimit = 2700;
+        if (kind == KIND_SSB && width <= 2700)
+        {
+            filter = 18;
+            highcutLimit = 2100;
+        }
     }
 
-    this->writeBandwidthAM(ssb ? 30 : width / 100);
+    this->writeBandwidthAM(filter);
     i2c.write(MODULE_AM, AM_Set_HighCut_Min, 2, ((am || ssb) && width <= highcutLimit), highcut);
     i2c.write(MODULE_AM, AM_Set_SoftMute_Max, 2, am, 250);
 
@@ -833,14 +840,15 @@ TEF668X::tuneAM(TuneFlags flags,
             this->demod != DEMOD_AM &&
             this->demod != DEMOD_NFM)
         {
-            /* The chip is tuned 2 to 3 kHz beside the station and
-               the patch turns the sound back by the difference.
-               Up to 32 MHz the patch also tunes half a kHz higher */
+            /* The chip is tuned 2 to 3 kHz beside the station, or 1 to 2 kHz
+               with the filter of 1.8 kHz, and the patch turns the sound back
+               by the difference. Up to 32 MHz it also tunes half a kHz higher */
             const int16_t half = (vhf ? 0 : 500);
-            int16_t beside = 3000;
+            const int16_t closer = (this->widthsAM[KIND_SSB] <= 2700 ? 1000 : 0);
+            int16_t beside = 3000 - closer;
             if (this->demod == DEMOD_LSB)
             {
-                beside = -2001;
+                beside = closer - 2001;
             }
             else if (this->demod == DEMOD_SAM)
             {
@@ -850,6 +858,7 @@ TEF668X::tuneAM(TuneFlags flags,
             else if (this->demod == DEMOD_CW)
             {
                 /* The carrier gives a tone of 700 Hz */
+                beside = 3000;
                 hz -= 700;
             }
 

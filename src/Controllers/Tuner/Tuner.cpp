@@ -382,6 +382,23 @@ Tuner::prepare()
     return true;
 }
 
+void
+Tuner::keepFrequency()
+{
+    const Mode mode = this->driver.getMode();
+    if (mode == MODE_FM || mode == MODE_AM)
+    {
+        this->lastFrequency[mode] = this->driver.getFrequency();
+    }
+}
+
+void
+Tuner::printMode()
+{
+    Utils::serialValue(FMDX_TUNER_PROTOCOL_MODE, this->driver.getMode());
+    Utils::serialValue(FMDX_TUNER_PROTOCOL_BANDWIDTH, this->driver.getBandwidth());
+}
+
 bool
 Tuner::cbCancel(Controller *instance,
              const char *args)
@@ -411,15 +428,10 @@ Tuner::cbMode(Controller *instance,
     const int16_t number = atol(args);
     const Mode value = (number == MODE_FM || number == MODE_AM ? (Mode)number : MODE_NONE);
 
-    const Mode prevMode = tuner->driver.getMode();
     const uint32_t prevFrequency = tuner->driver.getFrequency();
     const uint32_t prevStep = tuner->driver.getStep();
 
-    if (prevMode == MODE_FM || prevMode == MODE_AM)
-    {
-        tuner->lastFrequency[prevMode] = prevFrequency;
-    }
-
+    tuner->keepFrequency();
     tuner->driver.presetFine(0);
 
     bool ok;
@@ -437,8 +449,7 @@ Tuner::cbMode(Controller *instance,
     if (ok)
     {
         tuner->clear();
-        Utils::serialValue(FMDX_TUNER_PROTOCOL_MODE, tuner->driver.getMode());
-        Utils::serialValue(FMDX_TUNER_PROTOCOL_BANDWIDTH, tuner->driver.getBandwidth());
+        tuner->printMode();
 
         const uint32_t newFrequency = tuner->driver.getFrequency();
         const uint32_t newStep = tuner->driver.getStep();
@@ -469,6 +480,7 @@ Tuner::tune(uint32_t value)
     const Mode prevMode = this->driver.getMode();
     const uint32_t prevFrequency = this->driver.getFrequency();
     const int16_t prevFine = this->driver.getFine();
+    this->keepFrequency();
     this->driver.presetFine(0);
     if (this->driver.setFrequency(value, TunerDriver::TUNE_DEFAULT))
     {
@@ -484,25 +496,13 @@ Tuner::tune(uint32_t value)
 
         if (prevMode != newMode)
         {
-            Utils::serialValue(FMDX_TUNER_PROTOCOL_MODE, newMode);
-            Utils::serialValue(FMDX_TUNER_PROTOCOL_BANDWIDTH, this->driver.getBandwidth());
+            this->printMode();
         }
 
         this->feedback2(FMDX_TUNER_PROTOCOL_TUNE, newFrequency, step);
 
         const uint32_t newAlignment = this->driver.getAlignment();
         Utils::serialValue(FMDX_TUNER_PROTOCOL_ALIGNMENT, newAlignment);
-
-        if (newMode == MODE_FM || newMode == MODE_AM)
-        {
-            this->lastFrequency[newMode] = newFrequency;
-        }
-        if ((prevMode == MODE_FM || prevMode == MODE_AM) &&
-            prevMode != newMode)
-        {
-            this->lastFrequency[prevMode] = prevFrequency;
-        }
-
         return true;
     }
 
@@ -551,6 +551,11 @@ Tuner::cbSetting(Controller *instance,
         case FMDX_TUNER_PROTOCOL_BANDWIDTH:
             ok = tuner->driver.setBandwidth(value);
             value = tuner->driver.getBandwidth();
+            if (tuner->driver.getDemod() <= DEMOD_LSB)
+            {
+                /* SSB is tuned beside the station by what fits the width */
+                tuner->driver.setFine(tuner->driver.getFine());
+            }
             break;
 
         case FMDX_TUNER_PROTOCOL_VOLUME:
@@ -736,112 +741,113 @@ Tuner::cbExtended(Controller *instance,
         return false;
     }
 
-    /* Nr1 = raw RDS bits, Nr0 = RDS groups */
-    if (args[0] == 'r')
+    const char name = args[0];
+    const bool enable = (args[1] == '1');
+    int16_t value = atol(args + 1);
+    bool update = false;
+    bool ok = true;
+
+    /* The answer is what is set now, or - when not possible */
+    switch (name)
     {
-        const bool enable = (args[1] == '1');
-        if (!tuner->driver.setRdsRaw(enable))
+        /* Nr1 = raw RDS bits, Nr0 = RDS groups */
+        case 'r':
+            if (!tuner->driver.setRdsRaw(enable))
+            {
+                return false;
+            }
+
+            tuner->driver.piBuffer.clear();
+            tuner->driver.rdsBuffer.clear();
+            value = enable;
+            break;
+
+        /* Nm1 = 512 MPX samples once, Nm0 = MPX off, Nm2 and a digit from
+           0 to 7 = 128 groups of 4 samples, spread over 33 to 61 ms */
+        case 'm':
         {
-            return false;
+            const bool slow = (args[1] == '2');
+            ok = (slow ? tuner->driver.setMpxSlow(args[2] & 7) :
+                         tuner->driver.setMpx(enable));
+            tuner->mpxLine = ((slow || enable) && ok);
+
+            if (tuner->mpxLine)
+            {
+                return true;
+            }
+            value = 0;
+            break;
         }
 
-        tuner->driver.piBuffer.clear();
-        tuner->driver.rdsBuffer.clear();
-        printExtended('r');
-        Comm.print(enable ? '1' : '0');
-        Utils::serialEnd();
-        return true;
-    }
+        /* Nq1 = less noise without a station on AM and SSB, Nq0 = off */
+        case 'q':
+            ok = tuner->driver.setQuiet(enable);
+            value = enable;
+            update = true;
+            break;
 
-    /* Nm1 = 512 MPX samples once, Nm0 = MPX off, Nm2 and a digit from
-       0 to 7 = 128 groups of 4 samples, spread over 33 to 61 ms */
-    if (args[0] == 'm')
-    {
-        const bool slow = (args[1] == '2');
-        const bool enable = (slow || args[1] == '1');
-        const bool ret = (slow ? tuner->driver.setMpxSlow(args[2] & 7) :
-                                 tuner->driver.setMpx(enable));
-        tuner->mpxLine = (enable && ret);
+        /* Nb1 = the mode of Nd from 46 MHz to the end
+           set with Ne too, Nb0 = only FM there */
+        case 'b':
+            ok = tuner->driver.setLowDemod(enable);
+            value = enable;
+            update = true;
+            break;
 
-        if (!tuner->mpxLine)
-        {
-            printExtended('m');
-            Comm.print(ret ? '0' : '-');
-            Utils::serialEnd();
-        }
-        return ret;
-    }
-
-    /* Nq1 = less noise without a station on AM and SSB, Nb1 = the mode of
-       Nd from 46 MHz to the end set with Ne too, instead of FM. Nq0 and
-       Nb0 = off. The answer is the same, or Nq- and Nb- when not possible */
-    if (args[0] == 'q' || args[0] == 'b')
-    {
-        const bool enable = (args[1] == '1');
-        const bool ret = (args[0] == 'q' ? tuner->driver.setQuiet(enable) :
-                                           tuner->driver.setLowDemod(enable));
-        printExtended(args[0]);
-        Comm.print(ret ? (enable ? '1' : '0') : '-');
-        Utils::serialEnd();
-        tuner->updateMode();
-        return ret;
-    }
-
-    /* Np and -1000 to 1000 = correction for the crystal in 0.1 ppm,
-       above 0 when stations are only right on a higher frequency.
-       Ne and 0 to 875 = from here only FM, in 0.1 MHz */
-    if (args[0] == 'p' || args[0] == 'e')
-    {
-        int16_t value = atol(args + 1);
-        if (args[0] == 'p')
-        {
+        /* Np and -1000 to 1000 = correction for the crystal in 0.1 ppm,
+           above 0 when stations are only right on a higher frequency */
+        case 'p':
             value = constrain(value, -1000, 1000);
             tuner->driver.setCrystal(value);
-        }
-        else
-        {
+            update = true;
+            break;
+
+        /* Ne and 0 to 875 = from here only FM, in 0.1 MHz */
+        case 'e':
             value = constrain(value, 0, 875);
             tuner->driver.setLowEnd(value);
-        }
+            update = true;
+            break;
 
-        printExtended(args[0]);
-        Comm.print(value, DEC);
-        Utils::serialEnd();
-        tuner->updateMode();
-        return true;
+        /* Nd0 = AM, Nd1 = USB, Nd2 = LSB, Nd3 = narrow FM, Nd4 = synchronous
+           AM, Nd5 = CW, used up to 32 MHz and above 108 MHz */
+        case 'd':
+            ok = (value >= DEMOD_AM && value <= DEMOD_CW &&
+                  tuner->driver.setDemod((Demod)value));
+            break;
+
+        /* Nf and -999 to 999 = Hz beside the frequency, until the next one */
+        case 'f':
+            ok = tuner->driver.setFine(value);
+            value = tuner->driver.getFine();
+            break;
+
+        default:
+            return false;
     }
 
-    /* Nd0 = AM, Nd1 = USB, Nd2 = LSB, Nd3 = narrow FM, Nd4 = synchronous AM,
-       Nd5 = CW, used up to 32 MHz and above 108 MHz. Nf and -999 to 999 = Hz
-       beside the frequency, until the next one. The answer is what is set
-       now, or - when not possible */
-    if (args[0] == 'd' || args[0] == 'f')
+    printExtended(name);
+    if (ok)
     {
-        const bool isDemod = (args[0] == 'd');
-        const int16_t value = atol(args + 1);
-        const bool ret = (isDemod ? (value >= DEMOD_AM && value <= DEMOD_CW && tuner->driver.setDemod((Demod)value)) :
-                                    tuner->driver.setFine(value));
+        Comm.print(value, DEC);
+    }
+    else
+    {
+        Comm.print('-');
+    }
+    Utils::serialEnd();
 
-        printExtended(args[0]);
-        if (ret)
-        {
-            Comm.print(isDemod ? (int16_t)tuner->driver.getDemod() : tuner->driver.getFine(), DEC);
-        }
-        else
-        {
-            Comm.print('-');
-        }
-        Utils::serialEnd();
-
-        if (isDemod && tuner->driver.getMode() == MODE_AM)
-        {
-            tuner->driver.resetQuality();
-            Utils::serialValue(FMDX_TUNER_PROTOCOL_BANDWIDTH, tuner->driver.getBandwidth());
-        }
-        return ret;
+    if (update)
+    {
+        tuner->updateMode();
     }
 
-    return false;
+    if (name == 'd' && tuner->driver.getMode() == MODE_AM)
+    {
+        tuner->driver.resetQuality();
+        Utils::serialValue(FMDX_TUNER_PROTOCOL_BANDWIDTH, tuner->driver.getBandwidth());
+    }
+    return ok;
 }
 
 void

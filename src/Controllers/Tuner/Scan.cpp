@@ -175,6 +175,7 @@ Scan::stop()
 
     this->driver.setFrequency(this->prevFrequency, TunerDriver::TUNE_DEFAULT);
     this->driver.setBandwidth(this->prevBandwidth);
+    this->driver.setFine(this->driver.getFine());
     this->driver.resetQuality();
     this->driver.resetRds();
     this->volume.unMute();

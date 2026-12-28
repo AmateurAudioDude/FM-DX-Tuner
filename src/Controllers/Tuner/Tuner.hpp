@@ -51,6 +51,11 @@ private:
     /* Before a command, false when a scan is running */
     bool prepare();
 
+    /* Before the mode can change, for the next time in this mode */
+    void keepFrequency();
+
+    void printMode();
+
     bool tune(uint32_t value);
 
     /* After a setting that decides which mode belongs to the frequency */
