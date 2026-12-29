@@ -51,7 +51,7 @@ public:
     void setCrystal(int16_t value);
     bool setRdsRaw(bool value);
     bool getRdsRaw(uint32_t &bits, bool &lost);
-    bool setMpx(bool value);
+    bool setMpx(uint8_t blocks);
     bool setMpxSlow(uint8_t step);
     bool getMpx(uint16_t *status);
     void getMpxSamples(uint8_t index, uint16_t *samples);

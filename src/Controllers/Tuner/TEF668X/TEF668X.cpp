@@ -376,10 +376,10 @@ TEF668X::getRdsRaw(uint32_t &bits,
 }
 
 bool
-TEF668X::setMpx(bool value)
+TEF668X::setMpx(uint8_t blocks)
 {
 #if TUNER_TEF668X_PATCH_V205
-    if (!value)
+    if (!blocks)
     {
         if (this->mpx)
         {
@@ -403,14 +403,14 @@ TEF668X::setMpx(bool value)
         this->mpx = true;
     }
 
-    /* 512 samples of 8 bits, 4 per frame */
+    /* 8 samples of 8 bits per block, 4 per frame */
     i2c.writeMemory(MPX_FRAMES, 0);
     i2c.writeMemory(MPX_POINTER, MPX_SAMPLES);
-    i2c.writeMemory(MPX_FRAMES, 512 / 4);
+    i2c.writeMemory(MPX_FRAMES, blocks * 2);
     this->mpxTime = 0;
     return true;
 #else
-    (void)value;
+    (void)blocks;
     return false;
 #endif
 }
@@ -420,7 +420,7 @@ TEF668X::setMpxSlow(uint8_t step)
 {
 #if TUNER_TEF668X_PATCH_V205
     if (!this->mpx &&
-        !this->setMpx(true))
+        !this->setMpx(512 / 8))
     {
         return false;
     }
@@ -1238,7 +1238,7 @@ TEF668X::setMode(Mode value)
         }
 
         case MODE_AM:
-            this->setMpx(false);
+            this->setMpx(0);
             this->step = 1;
             if (!this->isFrequencyAM(this->frequency))
             {

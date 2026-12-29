@@ -242,7 +242,7 @@ Tuner::handleMpx()
     }
 
     /* 24 samples in a line, 6 bits in a character from '0' to 'o' */
-    constexpr uint8_t blocks = 512 / 8;
+    const uint8_t blocks = this->mpxBlocks;
     uint8_t index = (this->mpxLine - 2) * 3;
     uint16_t bits = 0;
     uint8_t count = 0;
@@ -723,7 +723,7 @@ Tuner::cbStartup(Controller *instance,
 
     /* A new host has to ask for the raw RDS bits, MPX and SSB itself */
     tuner->mpxLine = 0;
-    tuner->driver.setMpx(false);
+    tuner->driver.setMpx(0);
     tuner->driver.setLowDemod(false);
     tuner->driver.setDemod(DEMOD_AM);
     tuner->driver.setQuiet(false);
@@ -762,14 +762,20 @@ Tuner::cbExtended(Controller *instance,
             value = enable;
             break;
 
-        /* Nm1 = 512 MPX samples once, Nm0 = MPX off, Nm2 and a digit from
-           0 to 7 = 128 groups of 4 samples, spread over 33 to 61 ms */
+        /* Nm1 = 512 MPX samples once, Nm3 = 1280, Nm0 = MPX off, Nm2 and a digit
+           from 0 to 7 = 128 groups of 4 samples, spread over 33 to 61 ms */
         case 'm':
         {
             const bool slow = (args[1] == '2');
+            uint8_t blocks = (enable || slow ? 512 / 8 : 0);
+            if (args[1] == '3')
+            {
+                blocks = 1280 / 8;
+            }
             ok = (slow ? tuner->driver.setMpxSlow(args[2] & 7) :
-                         tuner->driver.setMpx(enable));
-            tuner->mpxLine = ((slow || enable) && ok);
+                         tuner->driver.setMpx(blocks));
+            tuner->mpxBlocks = blocks;
+            tuner->mpxLine = (blocks && ok);
 
             if (tuner->mpxLine)
             {
