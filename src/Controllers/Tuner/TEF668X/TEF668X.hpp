@@ -62,6 +62,11 @@ public:
     uint32_t getLowEnd() { return (this->lowDemod ? this->endLowFreq : 0); }
     bool isInOtherMode();
 
+    void setBlanker(uint8_t which, const char *values)
+    {
+        i2c.writeText(MODULE_FM + (which >> 1), FM_Set_NoiseBlanker + (which & 1), values);
+    }
+
     bool getQuality();
     int16_t getQualityRssi(QualityMode mode);
     int16_t getQualityCci(QualityMode mode);

@@ -46,6 +46,9 @@ public:
     /* Two values and the other ones from the flash */
     void writeRest(uint8_t module, uint8_t command, uint16_t value, uint16_t value2, const uint16_t *rest, uint8_t restLength);
 
+    /* Every number after a comma */
+    void writeText(uint8_t module, uint8_t command, const char *text);
+
     void readMemory(uint8_t command, uint16_t address, uint8_t length, uint16_t *bufferOut);
     void writeMemory(uint16_t address, uint16_t value) __attribute__((noinline));
     void writePatch(const uint8_t *data, size_t dataLen);

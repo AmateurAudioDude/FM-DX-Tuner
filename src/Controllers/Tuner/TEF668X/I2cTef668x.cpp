@@ -137,6 +137,24 @@ I2cTef668x::writeRest(uint8_t         module,
 }
 
 void
+I2cTef668x::writeText(uint8_t     module,
+                      uint8_t     command,
+                      const char *text)
+{
+    this->startCommand(module, command);
+
+    while (*text)
+    {
+        if (*text++ == ',')
+        {
+            this->writeValue(atol(text));
+        }
+    }
+
+    this->busStop();
+}
+
+void
 I2cTef668x::readMemory(uint8_t   command,
                        uint16_t  address,
                        uint8_t   length,

@@ -828,6 +828,13 @@ Tuner::cbExtended(Controller *instance,
             value = tuner->driver.getFine();
             break;
 
+        /* Noise blanker, Nk0 = FM, Nk1 = FM blank times, Nk2 = AM,
+           Nk3 = AM audio, then all values with a comma before each */
+        case 'k':
+            value &= 3;
+            tuner->driver.setBlanker(value, args + 1);
+            break;
+
         default:
             return false;
     }

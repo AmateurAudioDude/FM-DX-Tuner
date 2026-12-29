@@ -35,7 +35,7 @@ private:
     Controller **ctrl;
     uint8_t ctrl_len;
 
-    static constexpr uint8_t buff_len = 16;
+    static constexpr uint8_t buff_len = 40;
     char buff[buff_len];
     uint8_t buff_pos = 0;
     bool running = false;
