@@ -49,7 +49,7 @@ public:
     void setCrystal(int16_t value) { (void)value; }
     bool setRdsRaw(bool value) { (void)value; return false; }
     bool getRdsRaw(uint32_t &bits, bool &lost) { (void)bits; (void)lost; return false; }
-    bool setMpx(uint8_t blocks) { (void)blocks; return false; }
+    bool setMpx(uint8_t blocks, uint8_t wide = 0) { (void)blocks; (void)wide; return false; }
     bool setMpxSlow(uint8_t step) { (void)step; return false; }
     bool getMpx(uint16_t *status) { (void)status; return false; }
     void getMpxSamples(uint8_t index, uint16_t *samples) { (void)index; (void)samples; }

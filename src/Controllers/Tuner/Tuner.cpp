@@ -763,17 +763,20 @@ Tuner::cbExtended(Controller *instance,
             break;
 
         /* Nm1 = 512 MPX samples once, Nm3 = 1280, Nm0 = MPX off, Nm2 and a digit
-           from 0 to 7 = 128 groups of 4 samples, spread over 33 to 61 ms */
+           from 0 to 7 = 128 groups of 4 samples, spread over 33 to 61 ms,
+           Nm4 = 320 pairs of I and Q with 16 bits each, for about 600 kHz,
+           Nm5 = the same for 40 kHz, not on FM */
         case 'm':
         {
             const bool slow = (args[1] == '2');
+            const uint8_t wide = (value == 4 || value == 5 ? value - 3 : 0);
             uint8_t blocks = (enable || slow ? 512 / 8 : 0);
-            if (args[1] == '3')
+            if (args[1] == '3' || wide)
             {
                 blocks = 1280 / 8;
             }
             ok = (slow ? tuner->driver.setMpxSlow(args[2] & 7) :
-                         tuner->driver.setMpx(blocks));
+                         tuner->driver.setMpx(blocks, wide));
             tuner->mpxBlocks = blocks;
             tuner->mpxLine = (blocks && ok);
 

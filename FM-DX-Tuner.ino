@@ -3,6 +3,9 @@
  *  FM-DX Tuner
  *  Copyright (C) 2023-2024  Konrad Kosmatka
  *
+ *  Modified version (AAD3) by AAD, 2026-2027, with parts of TEF6686_ESP32
+ *  by PE5PVB and of the live spectrum by the DXChat team, both GPL-3.0
+ *
  *  This program is free software; you can redistribute it and/or
  *  modify it under the terms of the GNU General Public License
  *  as published by the Free Software Foundation; either version 3

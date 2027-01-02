@@ -51,7 +51,7 @@ public:
     void setCrystal(int16_t value);
     bool setRdsRaw(bool value);
     bool getRdsRaw(uint32_t &bits, bool &lost);
-    bool setMpx(uint8_t blocks);
+    bool setMpx(uint8_t blocks, uint8_t wide = 0);
     bool setMpxSlow(uint8_t step);
     bool getMpx(uint16_t *status);
     void getMpxSamples(uint8_t index, uint16_t *samples);
@@ -86,7 +86,7 @@ private:
        another one needs a restart of the chip */
     enum Variant : uint8_t
     {
-        VARIANT_FM = 0, /* Broadcast FM and AM */
+        VARIANT_FM = 0, /* Broadcast FM, and AM while the chip is locked */
         VARIANT_HF = 1, /* AM, SAM, SSB, CW and narrow FM up to 32 MHz */
         VARIANT_VHF = 2 /* The same from 108 MHz, and from 46 MHz to endLowFreq */
     };

@@ -42,14 +42,23 @@ static constexpr uint16_t MPX_HIGHEST = 0x1D2E;
 static constexpr uint16_t MPX_LOWEST = 0x1D2F;
 static constexpr uint16_t MPX_POINTER = 0x1D30;
 static constexpr uint16_t MPX_FRAMES = 0x1D31;
-static constexpr uint16_t MPX_SAMPLES = 0x1D32;
+static constexpr uint16_t WIDE_FRAMES = 0x1D32;
+static constexpr uint16_t MPX_SAMPLES = 0x1D33;
 static constexpr uint16_t MPX_RATE = 0x0CA6;
+
+/* Behind the samples: the cell with the address of I, with the one of Q 8 after
+   it, and the pairs per frame. Not used on FM, see wideAm in images.js */
+static constexpr uint16_t WIDE_SOURCE = 0x1FB3;
+static constexpr uint16_t WIDE_PAIRS = 0x1FB4;
+static constexpr uint16_t WIDE_OWN = 0x1FB5;
+static constexpr uint16_t WIDE_RINGS = 0x05B1;
 
 static constexpr uint16_t HOOK_MPX = 0x0EA0;
 static constexpr uint16_t HOOK_HALF_KHZ = 0x0EA0 + 27;
 static constexpr uint16_t HOOK_GAIN = 0x0EA0 + 46;
 static constexpr uint16_t HOOK_SSB = 0x0EA0 + 47;
 static constexpr uint16_t HOOK_NFM = 0x0EA0 + 48;
+static constexpr uint16_t HOOK_WIDE = 0x0EA0 + 49;
 static constexpr uint16_t HOOK_OFF = 0xDFFF;
 static constexpr uint16_t HOOK_DETECTOR = 0x824D;
 
@@ -203,6 +212,11 @@ TEF668X::boot()
         {
             /* The patch adds this to the frequency */
             i2c.writeMemory(ADDED_KHZ, 0);
+
+            /* Before its hooks are on */
+            i2c.writeMemory(WIDE_FRAMES, 0);
+            i2c.writeMemory(WIDE_OWN, 0x0FFC);
+            i2c.writeMemory(WIDE_OWN + 8, 0x0FFD);
 
             if (this->variant == VARIANT_FM)
             {
@@ -376,7 +390,8 @@ TEF668X::getRdsRaw(uint32_t &bits,
 }
 
 bool
-TEF668X::setMpx(uint8_t blocks)
+TEF668X::setMpx(uint8_t blocks,
+                uint8_t wide)
 {
 #if TUNER_TEF668X_PATCH_V205
     if (!blocks)
@@ -389,7 +404,9 @@ TEF668X::setMpx(uint8_t blocks)
         return true;
     }
 
-    if (this->mode != MODE_FM ||
+    /* 1 = 600 kHz, 2 = 40 kHz, which FM does not have */
+    const bool fine = (wide == 2);
+    if ((this->mode == MODE_FM ? fine : !wide) ||
         !this->unlocked)
     {
         return false;
@@ -406,11 +423,24 @@ TEF668X::setMpx(uint8_t blocks)
     /* 8 samples of 8 bits per block, 4 per frame */
     i2c.writeMemory(MPX_FRAMES, 0);
     i2c.writeMemory(MPX_POINTER, MPX_SAMPLES);
-    i2c.writeMemory(MPX_FRAMES, blocks * 2);
     this->mpxTime = 0;
+
+    if (!wide)
+    {
+        i2c.writeMemory(MPX_FRAMES, blocks * 2);
+        return true;
+    }
+
+    /* 320 pairs of 16 bits: 16 per frame, I2C messages disturb these, or one
+       per frame, which takes 8 ms */
+    i2c.writeMemory(WIDE_SOURCE, fine ? WIDE_RINGS : WIDE_OWN);
+    i2c.writeMemory(WIDE_PAIRS, fine ? 1 : 16);
+    i2c.writeMemory(WIDE_FRAMES, fine ? 320 : 20);
+    delayMicroseconds(fine ? 8000 : 600);
     return true;
 #else
     (void)blocks;
+    (void)wide;
     return false;
 #endif
 }
@@ -592,6 +622,9 @@ TEF668X::writeDemod()
 
     i2c.writeMemory(HOOK_SSB, HOOK_OFF);
     i2c.writeMemory(HOOK_NFM, (nfm ? HOOK_DETECTOR : HOOK_OFF));
+
+    /* The one of SSB leads to the same code for the 600 kHz */
+    i2c.writeMemory(HOOK_WIDE, (ssb ? HOOK_OFF : 0x824B));
     i2c.writeMemory(HOOK_GAIN, (ssb ? 0x824B : HOOK_OFF));
     i2c.writeMemory(HOOK_SSB, (ssb ? HOOK_DETECTOR : HOOK_OFF));
     if (this->variant == VARIANT_HF)
@@ -744,12 +777,8 @@ TEF668X::setDemod(Demod value)
 
     if (this->mode == MODE_AM)
     {
-        if (this->variant != VARIANT_FM)
-        {
-            this->writeDemod();
-            this->writeSettingsAM();
-        }
-
+        this->writeDemod();
+        this->writeSettingsAM();
         this->tuneAM(TUNE_DEFAULT);
         this->qualityDelay = 32;
     }
@@ -760,8 +789,7 @@ TEF668X::setDemod(Demod value)
 bool
 TEF668X::setFine(int16_t value)
 {
-    if (this->mode != MODE_AM ||
-        this->variant == VARIANT_FM)
+    if (this->variant == VARIANT_FM)
     {
         return false;
     }
@@ -822,11 +850,7 @@ TEF668X::tuneAM(TuneFlags flags,
                 bool      fineOnly)
 {
     const bool vhf = (this->frequency > this->maxWideFreq);
-    const bool wide = (this->demod != DEMOD_AM ||
-                       this->variant == VARIANT_HF ||
-                       this->frequency < this->minHfFreq ||
-                       this->frequency > this->maxHfFreq);
-    const bool restarted = this->setVariant(vhf ? VARIANT_VHF : (wide ? VARIANT_HF : VARIANT_FM));
+    const bool restarted = this->setVariant(vhf ? VARIANT_VHF : (this->unlocked ? VARIANT_HF : VARIANT_FM));
 
     int32_t hz = (int32_t)this->frequency * 1000 +
                  (int32_t)this->frequency * this->crystal / 10000;
@@ -1209,15 +1233,6 @@ TEF668X::setMode(Mode value)
         {
             this->setCut(0);
             const bool restarted = this->setVariant(VARIANT_FM);
-#if TUNER_TEF668X_PATCH_V205
-            if (!restarted &&
-                this->unlocked &&
-                this->mode == MODE_AM)
-            {
-                /* The standard value, see tuneAM() */
-                i2c.writeMemory(LEVEL_SPEED, 655);
-            }
-#endif
             constexpr uint16_t modePreset = 1;
             this->step = 10;
             if (this->frequency < this->minVhfFreq)
