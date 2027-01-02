@@ -49,10 +49,9 @@ public:
     void setCrystal(int16_t value) { (void)value; }
     bool setRdsRaw(bool value) { (void)value; return false; }
     bool getRdsRaw(uint32_t &bits, bool &lost) { (void)bits; (void)lost; return false; }
-    bool setMpx(uint8_t blocks, uint8_t wide = 0) { (void)blocks; (void)wide; return false; }
-    bool setMpxSlow(uint8_t step) { (void)step; return false; }
+    uint16_t setMpx(uint8_t kind, uint8_t step = 0) { (void)kind; (void)step; return 0; }
     bool getMpx(uint16_t *status) { (void)status; return false; }
-    void getMpxSamples(uint8_t index, uint16_t *samples) { (void)index; (void)samples; }
+    const uint16_t *getMpxSamples(bool second) { (void)second; return nullptr; }
     bool getTone(uint16_t *tone) { (void)tone; return false; }
     bool setQuiet(bool value) { return !value; }
     bool setLowDemod(bool value) { return !value; }

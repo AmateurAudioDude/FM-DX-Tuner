@@ -85,9 +85,9 @@ private:
     Scan scan{driver, volume};
     bool stereo = true;
 
-    /* 0 = nothing to send, 1 = waiting for the samples, 2 and up = lines of samples */
+    /* 0 = nothing to send, 1 = waiting for the samples, 2 = sending them */
     uint8_t mpxLine = 0;
-    uint8_t mpxBlocks = 0; /* Of 8 samples */
+    uint16_t mpxBlocks = 0; /* Of 8 samples, what is left */
 
     uint32_t lastFrequency[2] = {0, 0};
 

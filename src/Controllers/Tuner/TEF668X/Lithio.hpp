@@ -188,7 +188,7 @@ enum Memory : uint8_t
 {
     MEMORY_Set_Type = 1,
     MEMORY_Write = 2,
-    MEMORY_Read_4_Words = 129,
+    MEMORY_Read_Words = 129, /* Up to 8 */
     MEMORY_Read = 130
 };
 

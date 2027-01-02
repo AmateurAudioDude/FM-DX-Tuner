@@ -242,17 +242,15 @@ Tuner::handleMpx()
     }
 
     /* 24 samples in a line, 6 bits in a character from '0' to 'o' */
-    const uint8_t blocks = this->mpxBlocks;
-    uint8_t index = (this->mpxLine - 2) * 3;
     uint16_t bits = 0;
     uint8_t count = 0;
 
     printExtended('m');
 
-    for (uint8_t block = 0; block < 3 && index < blocks; block++)
+    for (uint8_t block = 0; block < 3 && this->mpxBlocks; block++)
     {
-        uint16_t samples[4];
-        this->driver.getMpxSamples(index++, samples);
+        const uint16_t *samples = this->driver.getMpxSamples(this->mpxBlocks & 1);
+        this->mpxBlocks--;
 
         for (uint8_t i = 0; i < 8; i++)
         {
@@ -274,7 +272,10 @@ Tuner::handleMpx()
     }
 
     Utils::serialEnd();
-    this->mpxLine = (index < blocks ? this->mpxLine + 1 : 0);
+    if (!this->mpxBlocks)
+    {
+        this->mpxLine = 0;
+    }
 }
 
 void
@@ -765,25 +766,25 @@ Tuner::cbExtended(Controller *instance,
         /* Nm1 = 512 MPX samples once, Nm3 = 1280, Nm0 = MPX off, Nm2 and a digit
            from 0 to 7 = 128 groups of 4 samples, spread over 33 to 61 ms,
            Nm4 = 320 pairs of I and Q with 16 bits each, for about 600 kHz,
-           Nm5 = the same for 40 kHz, not on FM */
+           Nm5 = the same for 40 kHz, not on FM. Hi-Res: Nm8 = 2560 samples,
+           Nm9 = the same over 61 ms, Nm6 and Nm7 = like Nm4 and Nm5 with 640
+           pairs on FM and 576 elsewhere */
         case 'm':
         {
-            const bool slow = (args[1] == '2');
-            const uint8_t wide = (value == 4 || value == 5 ? value - 3 : 0);
-            uint8_t blocks = (enable || slow ? 512 / 8 : 0);
-            if (args[1] == '3' || wide)
+            uint8_t kind = args[1] - '0';
+            if (kind > 9)
             {
-                blocks = 1280 / 8;
+                kind = 0;
             }
-            ok = (slow ? tuner->driver.setMpxSlow(args[2] & 7) :
-                         tuner->driver.setMpx(blocks, wide));
-            tuner->mpxBlocks = blocks;
-            tuner->mpxLine = (blocks && ok);
+
+            tuner->mpxBlocks = tuner->driver.setMpx(kind, args[2] & 7);
+            tuner->mpxLine = (tuner->mpxBlocks != 0);
 
             if (tuner->mpxLine)
             {
                 return true;
             }
+            ok = !kind;
             value = 0;
             break;
         }

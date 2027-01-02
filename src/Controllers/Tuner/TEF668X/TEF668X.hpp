@@ -51,10 +51,9 @@ public:
     void setCrystal(int16_t value);
     bool setRdsRaw(bool value);
     bool getRdsRaw(uint32_t &bits, bool &lost);
-    bool setMpx(uint8_t blocks, uint8_t wide = 0);
-    bool setMpxSlow(uint8_t step);
+    uint16_t setMpx(uint8_t kind, uint8_t step = 0);
     bool getMpx(uint16_t *status);
-    void getMpxSamples(uint8_t index, uint16_t *samples);
+    const uint16_t *getMpxSamples(bool second);
     bool getTone(uint16_t *tone);
     bool setQuiet(bool value);
     bool setLowDemod(bool value);
@@ -141,7 +140,10 @@ private:
     bool rdsRawLost = false;
     unsigned long rdsRawStart = 0;
     bool mpx = false;
+    uint8_t mpxBlock = 0;
+    uint16_t mpxAddress = 0;
     uint16_t mpxTime = 0;
+    uint16_t mpxWords[8];
     uint8_t qualityDelay;
 
     /* FM peaks for getQualityModulation() and getMpx() */

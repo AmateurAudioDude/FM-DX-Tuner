@@ -23,6 +23,21 @@
 void
 I2cAvr::init(void)
 {
+#if defined(__AVR_ATmega328P__) || defined(__AVR_ATmega168__)
+    /* The chip can still hold SDA (PC4) low after a reset of the board during a
+       read. SCL (PC5) is only pulled low or released, never driven to 5 V */
+    for (uint8_t i = 0; i < 9 && !(PINC & _BV(4)); i++)
+    {
+        PORTC &= ~_BV(5);
+        DDRC |= _BV(5);
+        delayMicroseconds(5);
+        DDRC &= ~_BV(5);
+#if TUNER_AVR_PULLUP
+        PORTC |= _BV(5);
+#endif
+        delayMicroseconds(5);
+    }
+#endif
 }
 
 bool

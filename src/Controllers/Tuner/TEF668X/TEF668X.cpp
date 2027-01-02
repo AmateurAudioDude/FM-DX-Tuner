@@ -43,18 +43,38 @@ static constexpr uint16_t MPX_LOWEST = 0x1D2F;
 static constexpr uint16_t MPX_POINTER = 0x1D30;
 static constexpr uint16_t MPX_FRAMES = 0x1D31;
 static constexpr uint16_t WIDE_FRAMES = 0x1D32;
-static constexpr uint16_t MPX_SAMPLES = 0x1D33;
+static constexpr uint16_t MPX_PLACE = 0x1D33;
+static constexpr uint16_t MPX_SLOW = 0x1D37;
+static constexpr uint16_t MPX_SAMPLES = 0x1D3F;
 static constexpr uint16_t MPX_RATE = 0x0CA6;
 
-/* Behind the samples: the cell with the address of I, with the one of Q 8 after
-   it, and the pairs per frame. Not used on FM, see wideAm in images.js */
-static constexpr uint16_t WIDE_SOURCE = 0x1FB3;
-static constexpr uint16_t WIDE_PAIRS = 0x1FB4;
-static constexpr uint16_t WIDE_OWN = 0x1FB5;
+/* The cell with the address of I, with the one of Q 8 after it, and the
+   pairs per frame. Not used on FM, see wideAm in images.js */
+static constexpr uint16_t WIDE_SOURCE = 0x1D34;
+static constexpr uint16_t WIDE_PAIRS = 0x1D35;
+static constexpr uint16_t WIDE_OWN = 0x1D36;
 static constexpr uint16_t WIDE_RINGS = 0x05B1;
 
+/* Hi-Res goes on in other free blocks. This list is for the chip too: the end
+   of each block, below 0, and the start of the next one. The one from X[0200]
+   on is only free on FM, and the other modes have X[1AB7] in its place */
+static constexpr uint16_t MPX_LIST = 0x1A98;
+static constexpr uint8_t MPX_OTHER_BLOCK = 13;
+static constexpr uint16_t MPX_BLOCKS[] PROGMEM =
+{
+    0x10000 - 0x1FFF, 0x1A37,
+    0x10000 - 0x1A97, 0x0DBA,
+    0x10000 - 0x0DFA, 0x17C8,
+    0x10000 - 0x17E8, 0x07EA,
+    0x10000 - 0x080A, 0x057E,
+    0x10000 - 0x059E, 0x07A0,
+    0x10000 - 0x07C0, 0x0200,
+    0x10000 - 0x02A0, 0x02E0,
+    0
+};
+
 static constexpr uint16_t HOOK_MPX = 0x0EA0;
-static constexpr uint16_t HOOK_HALF_KHZ = 0x0EA0 + 27;
+static constexpr uint16_t HOOK_TUNE_HF = 0x0EA0 + 27;
 static constexpr uint16_t HOOK_GAIN = 0x0EA0 + 46;
 static constexpr uint16_t HOOK_SSB = 0x0EA0 + 47;
 static constexpr uint16_t HOOK_NFM = 0x0EA0 + 48;
@@ -75,7 +95,7 @@ static constexpr uint16_t OSCILLATOR = 0x0D75;
 static constexpr uint16_t LEVEL_SPEED = 0x051F;
 static constexpr uint16_t FADE_SPEED = 0x189E;
 static constexpr uint16_t ADDED_KHZ = 0x1D03;
-static constexpr uint16_t VHF_REST = 0x17BA;
+static constexpr uint16_t TUNE_REST = 0x17BA;
 
 static constexpr uint16_t SSB_SHIFT = 0x17B9;
 static constexpr uint16_t SSB_GAIN = 0x17BC;
@@ -217,6 +237,11 @@ TEF668X::boot()
             i2c.writeMemory(WIDE_FRAMES, 0);
             i2c.writeMemory(WIDE_OWN, 0x0FFC);
             i2c.writeMemory(WIDE_OWN + 8, 0x0FFD);
+            i2c.writeMemory(MPX_PLACE, MPX_LIST);
+            for (uint8_t i = 0; i < sizeof(MPX_BLOCKS) / sizeof(uint16_t); i++)
+            {
+                i2c.writeMemory(MPX_LIST + i, pgm_read_word(&MPX_BLOCKS[i]));
+            }
 
             if (this->variant == VARIANT_FM)
             {
@@ -224,6 +249,10 @@ TEF668X::boot()
                 i2c.writeMemory(MPX_FRAMES, 0);
                 this->resetMpxPeak();
                 i2c.writeMemory(HOOK_MPX, 0x998E);
+            }
+            else
+            {
+                i2c.writeMemory(MPX_LIST + MPX_OTHER_BLOCK, 0x1AB7);
             }
         }
 
@@ -389,27 +418,27 @@ TEF668X::getRdsRaw(uint32_t &bits,
     return true;
 }
 
-bool
-TEF668X::setMpx(uint8_t blocks,
-                uint8_t wide)
+/* The numbers of Nm, gives the blocks of 8 bytes to
+   read, or 0 when that is not possible here */
+uint16_t
+TEF668X::setMpx(uint8_t kind,
+                uint8_t step)
 {
 #if TUNER_TEF668X_PATCH_V205
-    if (!blocks)
+    /* FM does not have the 40 kHz, and the other modes have no MPX */
+    const bool fm = (this->mode == MODE_FM);
+    const bool wide = (kind & 4);
+    const bool odd = (kind & 1);
+    if (!kind ||
+        !this->unlocked ||
+        (fm ? (wide && odd) : !wide))
     {
         if (this->mpx)
         {
             i2c.writeMemory(MPX_FRAMES, 0);
             this->mpx = false;
         }
-        return true;
-    }
-
-    /* 1 = 600 kHz, 2 = 40 kHz, which FM does not have */
-    const bool fine = (wide == 2);
-    if ((this->mode == MODE_FM ? fine : !wide) ||
-        !this->unlocked)
-    {
-        return false;
+        return 0;
     }
 
     if (!this->mpx)
@@ -420,57 +449,60 @@ TEF668X::setMpx(uint8_t blocks,
         this->mpx = true;
     }
 
-    /* 8 samples of 8 bits per block, 4 per frame */
+    uint16_t blocks = (fm ? 2560 / 8 : 2304 / 8);
+    if (kind < 6)
+    {
+        blocks = (kind < 3 ? 512 / 8 : 1280 / 8);
+    }
+
     i2c.writeMemory(MPX_FRAMES, 0);
     i2c.writeMemory(MPX_POINTER, MPX_SAMPLES);
+    i2c.writeMemory(MPX_PLACE, MPX_LIST);
+    this->mpxAddress = MPX_SAMPLES;
+    this->mpxBlock = 0;
     this->mpxTime = 0;
 
-    if (!wide)
+    /* A frame has 4 samples of 8 bits, or one pair of 16 bits */
+    uint16_t frames = blocks * 2;
+    if (wide)
     {
-        i2c.writeMemory(MPX_FRAMES, blocks * 2);
-        return true;
+        /* Or 16 pairs, which I2C messages disturb. A frame takes 24.6 us */
+        if (!odd)
+        {
+            frames = blocks / 8;
+        }
+
+        i2c.writeMemory(WIDE_SOURCE, odd ? WIDE_RINGS : WIDE_OWN);
+        i2c.writeMemory(WIDE_PAIRS, odd ? 1 : 16);
+        i2c.writeMemory(WIDE_FRAMES, frames);
+        delayMicroseconds(frames * 28 + 40);
+        return blocks;
     }
 
-    /* 320 pairs of 16 bits: 16 per frame, I2C messages disturb these, or one
-       per frame, which takes 8 ms */
-    i2c.writeMemory(WIDE_SOURCE, fine ? WIDE_RINGS : WIDE_OWN);
-    i2c.writeMemory(WIDE_PAIRS, fine ? 1 : 16);
-    i2c.writeMemory(WIDE_FRAMES, fine ? 320 : 20);
-    delayMicroseconds(fine ? 8000 : 600);
-    return true;
+    /* Or only the first sample */
+    const bool slow = (kind == 9);
+    i2c.writeMemory(MPX_SLOW, slow);
+
+    if (kind == 2)
+    {
+        /* One frame at a time, with uneven steps so that
+           a high tone does not look like a low one */
+        const unsigned long start = micros();
+        for (uint8_t i = 0; i < 512 / 4; i++)
+        {
+            i2c.writeMemory(MPX_FRAMES, 1);
+            delayMicroseconds(((i * 29) & 63) * step);
+        }
+        this->mpxTime = (micros() - start) / 4;
+        return blocks;
+    }
+
+    i2c.writeMemory(MPX_FRAMES, slow ? frames * 4 : frames);
+    return blocks;
 #else
-    (void)blocks;
-    (void)wide;
-    return false;
-#endif
-}
-
-bool
-TEF668X::setMpxSlow(uint8_t step)
-{
-#if TUNER_TEF668X_PATCH_V205
-    if (!this->mpx &&
-        !this->setMpx(512 / 8))
-    {
-        return false;
-    }
-
-    i2c.writeMemory(MPX_FRAMES, 0);
-    i2c.writeMemory(MPX_POINTER, MPX_SAMPLES);
-
-    /* One frame at a time, with uneven steps so that
-       a high tone does not look like a low one */
-    const unsigned long start = micros();
-    for (uint8_t i = 0; i < 512 / 4; i++)
-    {
-        i2c.writeMemory(MPX_FRAMES, 1);
-        delayMicroseconds(((i * 29) & 63) * step);
-    }
-    this->mpxTime = (micros() - start) / 4;
-    return true;
-#else
+    (void)kind;
     (void)step;
-    return false;
+    return 0;
 #endif
 }
 
@@ -501,16 +533,28 @@ TEF668X::getMpx(uint16_t *status)
 #endif
 }
 
-void
-TEF668X::getMpxSamples(uint8_t   index,
-                       uint16_t *samples)
+/* The next 4 words, two times from every 8 words of the chip */
+const uint16_t*
+TEF668X::getMpxSamples(bool second)
 {
 #if TUNER_TEF668X_PATCH_V205
-    i2c.readMemory(MEMORY_Read_4_Words, MPX_SAMPLES + index * 4, 4, samples);
+    if (second)
+    {
+        return &this->mpxWords[4];
+    }
+
+    i2c.readMemory(MEMORY_Read_Words, this->mpxAddress, 8, this->mpxWords);
+    this->mpxAddress += 8;
+
+    if ((uint16_t)(this->mpxAddress + pgm_read_word(&MPX_BLOCKS[this->mpxBlock])) == 0)
+    {
+        i2c.readMemory(MEMORY_Read, MPX_LIST + 1 + this->mpxBlock, 1, &this->mpxAddress);
+        this->mpxBlock += 2;
+    }
 #else
-    (void)index;
-    (void)samples;
+    (void)second;
 #endif
+    return this->mpxWords;
 }
 
 void
@@ -532,7 +576,7 @@ TEF668X::readPeaks(uint8_t   user,
                    uint16_t *data)
 {
 #if TUNER_TEF668X_PATCH_V205
-    i2c.readMemory(MEMORY_Read_4_Words, MPX_HIGHEST, 4, data);
+    i2c.readMemory(MEMORY_Read_Words, MPX_HIGHEST, 4, data);
     this->resetMpxPeak();
 
     for (uint8_t i = 0; i < 2; i++)
@@ -629,7 +673,7 @@ TEF668X::writeDemod()
     i2c.writeMemory(HOOK_SSB, (ssb ? HOOK_DETECTOR : HOOK_OFF));
     if (this->variant == VARIANT_HF)
     {
-        i2c.writeMemory(HOOK_HALF_KHZ, (ssb ? 0xB083 : HOOK_OFF));
+        i2c.writeMemory(HOOK_TUNE_HF, 0xB083);
     }
 #endif
 }
@@ -852,45 +896,53 @@ TEF668X::tuneAM(TuneFlags flags,
     const bool vhf = (this->frequency > this->maxWideFreq);
     const bool restarted = this->setVariant(vhf ? VARIANT_VHF : (this->unlocked ? VARIANT_HF : VARIANT_FM));
 
+    const int16_t unit = (vhf ? 10000 : 1000);
     int32_t hz = (int32_t)this->frequency * 1000 +
                  (int32_t)this->frequency * this->crystal / 10000;
 
 #if TUNER_TEF668X_PATCH_V205
     if (this->variant != VARIANT_FM)
     {
-        hz += this->fine;
-
-        if ((flags & TUNE_SCAN) == 0 &&
-            this->demod != DEMOD_AM &&
-            this->demod != DEMOD_NFM)
+        int32_t station = hz + this->fine;
+        const bool turned = ((flags & TUNE_SCAN) == 0 &&
+                             this->demod != DEMOD_AM &&
+                             this->demod != DEMOD_NFM);
+        if (turned)
         {
-            /* The chip is tuned 2 to 3 kHz beside the station, or 1 to 2 kHz
-               with the filter of 1.8 kHz, and the patch turns the sound back
-               by the difference. Up to 32 MHz it also tunes half a kHz higher */
-            const int16_t half = (vhf ? 0 : 500);
-            const int16_t closer = (this->widthsAM[KIND_SSB] <= 2700 ? 1000 : 0);
-            int16_t beside = 3000 - closer;
+            /* The chip is tuned 2.5 kHz beside the station, or 1.5 kHz with the
+               filter of 1.8 kHz, and the patch turns the sound back by the
+               difference. SAM is on the carrier itself. Fine tuning only moves
+               the chip in steps of 500 Hz, as each one mutes the sound */
+            int16_t beside = (this->widthsAM[KIND_SSB] <= 2700 ? 1500 : 2500);
             if (this->demod == DEMOD_LSB)
             {
-                beside = closer - 2001;
+                beside = -beside;
             }
             else if (this->demod == DEMOD_SAM)
             {
-                /* On the carrier itself */
-                beside = 500;
+                beside = 0;
             }
             else if (this->demod == DEMOD_CW)
             {
                 /* The carrier gives a tone of 700 Hz */
-                beside = 3000;
-                hz -= 700;
+                beside = 1500;
+                station -= 700;
             }
 
-            const int32_t station = hz;
-            hz += beside - half;
-            hz -= hz % 1000;
+            hz += beside + (this->fine + 1250) / 500 * 500 - 1000;
+        }
+        else
+        {
+            hz = station;
+        }
 
-            int32_t shift = hz + half - station;
+        /* The steps of the patch */
+        hz += 50;
+        hz -= hz % 100;
+
+        if (turned)
+        {
+            int32_t shift = hz - station;
             if (hz >= this->mixerChange)
             {
                 shift = -shift;
@@ -907,11 +959,12 @@ TEF668X::tuneAM(TuneFlags flags,
             return;
         }
 
-        if (vhf)
-        {
-            /* The chip has steps of 10 kHz here, the patch adds the rest in 100 Hz */
-            i2c.writeMemory(VHF_REST, (uint16_t)(hz % 10000 / 100));
-        }
+        /* The chip has steps of 1 or 10 kHz, the patch adds the rest in 100 Hz */
+        i2c.writeMemory(TUNE_REST, (uint16_t)(hz % unit / 100));
+    }
+    else
+    {
+        hz += 500;
     }
 
     if (this->unlocked)
@@ -923,11 +976,12 @@ TEF668X::tuneAM(TuneFlags flags,
 #else
     (void)flags;
     (void)fineOnly;
+    hz += 500;
 #endif
 
     this->tunedAM = hz;
     constexpr uint16_t modePreset = 1;
-    i2c.write(MODULE_AM, AM_Tune_To, 2, modePreset, (uint16_t)(vhf ? hz / 10000 : (hz + 500) / 1000));
+    i2c.write(MODULE_AM, AM_Tune_To, 2, modePreset, (uint16_t)(hz / unit));
 
     if (restarted)
     {
@@ -1152,8 +1206,8 @@ TEF668X::followCarrier()
 #if TUNER_TEF668X_PATCH_V205
     int16_t before[4];
     int16_t now[4];
-    i2c.readMemory(MEMORY_Read_4_Words, SSB_TONE, 4, (uint16_t*)before);
-    i2c.readMemory(MEMORY_Read_4_Words, SSB_TONE, 4, (uint16_t*)now);
+    i2c.readMemory(MEMORY_Read_Words, SSB_TONE, 4, (uint16_t*)before);
+    i2c.readMemory(MEMORY_Read_Words, SSB_TONE, 4, (uint16_t*)now);
 
     int16_t size = 0;
     for (uint8_t i = 0; i < 2; i++)
@@ -1216,7 +1270,7 @@ TEF668X::getTone(uint16_t *tone)
         i2c.writeMemory(SSB_TONE_STEP, step);
     }
 
-    i2c.readMemory(MEMORY_Read_4_Words, SSB_TONE, 4, tone);
+    i2c.readMemory(MEMORY_Read_Words, SSB_TONE, 4, tone);
     return true;
 #else
     (void)tone;
